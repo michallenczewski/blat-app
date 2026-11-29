@@ -354,7 +354,8 @@ function setBoard(b) {
   board = b; board.items = board.items || []; board.view = board.view || { x: 0, y: 0, z: 1 };
   for (const el of els.values()) el.remove(); els.clear();
   sel.clear(); undoStack.length = 0; redoStack.length = 0;
-  $('#bname').textContent = board.name; document.title = board.name + ' — Blat';
+  if (renameEnd) renameEnd(false);   // pole nazwy należało do poprzedniego blatu
+  bnameEl().textContent = board.name; document.title = board.name + ' — Blat';
   $('#saved').textContent = '';
   applyView(); drawAll(); refreshBoards();
   if (!board.items.length) { const r = main.getBoundingClientRect(); board.view = { x: r.width / 2, y: r.height / 2, z: 1 }; applyView(); }
@@ -389,7 +390,7 @@ function renameBoard(v) {
     if (!n) { tip(_t('Blat o tej nazwie już istnieje')); return null; }
     if (clip && clip.board === from) clip.board = n;
     b.name = n;
-    if (board === b) { $('#bname').textContent = n; document.title = n + ' — Blat'; dirty = true; await saveNow(true); drawAll(); }
+    if (board === b) { bnameEl().textContent = n; document.title = n + ' — Blat'; dirty = true; await saveNow(true); drawAll(); }
     refreshBoards();
     return n;
   };
@@ -397,15 +398,24 @@ function renameBoard(v) {
   renaming = q;
   return p;
 }
+// nazwa blatu w pasku: na czas zmiany nazwy zastępuje ją pole, więc trzymamy ją w zmiennej, a nie szukamy po id
+let bnameNode = null, renameEnd = null;
+const bnameEl = () => bnameNode || (bnameNode = $('#bname'));
 function renameStart() {
-  const b = $('#bname'), inp = document.createElement('input'); inp.value = board.name; b.replaceWith(inp); inp.focus(); inp.select();
+  if (renameEnd) renameEnd(false);
+  const b = bnameEl(), inp = document.createElement('input'); inp.value = board.name; b.replaceWith(inp); inp.focus(); inp.select();
+  // zdjęcie pola z paska samo wywołuje „blur”, czyli done(true) — bez tej blokady Esc zatwierdzał nazwę,
+  // a po przełączeniu blatu nazwa poprzedniego trafiała do nowego
+  let closed = false;
   const done = ok => {
-    if (!inp.isConnected) return;
+    if (closed || !inp.isConnected) return;
+    closed = true; renameEnd = null;
     const v = inp.value.trim(); inp.replaceWith(b);
     if (ok && v && v !== board.name) renameBoard(v);
   };
   inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
   inp.onblur = () => done(true);
+  renameEnd = done;
 }
 
 /* ---------- dodawanie obrazów ---------- */
@@ -1450,7 +1460,7 @@ function initUi() {
   if (api.onWinMax) api.onWinMax(v => { winMax = v; if (api.ownButtons) applyOwnButtons(true); });
   $('#setBtn').innerHTML = IC.set; $('#setBtn').title = _t('Ustawienia'); $('#setBtn').onclick = e => { e.stopPropagation(); showSettings(); };
   $('#keys').addEventListener('click', e => { if (!e.target.closest('.kc')) toggleKeys(false); });
-  $('#bname').ondblclick = renameStart; $('#bname').title = _t('Dwuklik zmienia nazwę');
+  bnameEl().ondblclick = renameStart; bnameEl().title = _t('Dwuklik zmienia nazwę');
   $('#where').onclick = () => api.boardReveal();
   wheelTexts();
   const tools = [['select', IC.select, 'Zaznaczanie', 'V'], ['note', IC.note, 'Notatka', 'T'], ['frame', IC.frame, 'Ramka', 'F'], ['pen', IC.pen, 'Mazak', 'M']];
@@ -1763,6 +1773,18 @@ window.blatTest = {
       const bn = await api.boardLoad(B + ' nowa'), an = await api.boardLoad(A);
       ok(bn && bn.items.some(i => i.id === nb.id) && !bn.items.some(i => i.id === na.id) && an && an.items.some(i => i.id === na.id) && board.name === A, 'zmiana nazwy w trakcie przełączania blatu nie miesza treści blatów');
       await api.boardTrash(A); await api.boardTrash(B + ' nowa'); await this.open(name); }
+    // pole zmiany nazwy otwarte, a w tym czasie otwiera się inny blat (np. z menu, gdy okno nie ma fokusu i pole nie straciło go samo): pole się zamyka, nazwa w pasku jest nazwą otwartego blatu
+    // blurNaZdjecie: jak Chrome w oknie z fokusem — zdjęcie pola z paska wywołuje najpierw jego „blur” (tu niezależnie od fokusu okna)
+    const blurNaZdjecie = inp => { const rw = inp.replaceWith.bind(inp); let raz = true; inp.replaceWith = n => { if (raz) { raz = false; inp.onblur && inp.onblur(); } if (inp.isConnected) rw(n); }; };
+    { const A = await this.newBoard('Pole ' + Date.now()); renameStart(); let err = ''; const inp = $('header input'); inp.value = A + ' x'; blurNaZdjecie(inp);
+      try { await this.open(name); while (renaming) await renaming; } catch (e) { err = ' — błąd: ' + e.message; }
+      ok(!err && !$('header input') && $('#bname') && $('#bname').textContent === name && board.name === name && !(await api.boardsList()).boards.some(x => x.name === A + ' x'), 'otwarcie innego blatu przy otwartym polu nazwy zamyka pole i niczego nie przemianowuje' + err);
+      try { await this.open(name); } catch (e) {} await api.boardTrash(A); await refreshBoards(); }
+    // Esc w polu nazwy blatu nie zmienia nazwy (zdjęcie pola wywołuje „blur”, który zatwierdzał wpisaną nazwę)
+    { const A = await this.newBoard('Esc ' + Date.now()); renameStart(); const inp = $('header input'); inp.value = A + ' zmieniona'; blurNaZdjecie(inp);
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); while (renaming) await renaming;
+      ok(board.name === A && bnameEl().textContent === A && !$('header input') && !(await api.boardsList()).boards.some(x => x.name === A + ' zmieniona'), 'Esc w polu nazwy blatu nie zmienia nazwy');
+      await this.open(name); await api.boardTrash(A); await api.boardTrash(A + ' zmieniona').catch(() => {}); await refreshBoards(); }
     // nowy blat w trakcie zmiany nazwy: nowa nazwa trafia do zmienianego blatu, a po ponownym otwarciu blat ma nazwę folderu
     { const A = await this.newBoard('Zmiana ' + Date.now()); this.note(0, 0, 'a'); await this.save(); api._slowRename = 200;
       const pr = this.rename(A + ' v1'); const nb = newBoard(); await pr; await nb; api._slowRename = 0; const inp = $('header input'); if (inp) inp.blur(); await new Promise(r => setTimeout(r, 50));   // pole nazwy nowego blatu
