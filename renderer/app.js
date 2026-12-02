@@ -15,7 +15,7 @@ const svg = (d, s = 15) => '<svg width="' + s + '" height="' + s + '" viewBox="0
 const IC = {
   side: svg('<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/>', 16),
   select: svg('<path d="M4 2.5 12 8l-3.6.9L10.5 13l-1.6.8-2.1-4.1L4 12.5z"/>'),
-  note: svg('<path d="M3 3.5h10M8 3.5v9"/>'),
+  note: svg('<path d="M3 3h10v6.5L9.5 13H3z"/><path d="M13 9.5H9.5V13"/>'),   // karteczka z zagiętym rogiem
   frame: svg('<rect x="2.5" y="3.5" width="11" height="9" rx="2"/><path d="M5 6.5h3"/>'),
   gum: svg('<path d="M6.2 13.5h7.3M2.9 9.8l6.6-6.6a1.5 1.5 0 0 1 2.1 0l1.8 1.8a1.5 1.5 0 0 1 0 2.1L7.8 13.5H6.2L2.9 10.2a.3.3 0 0 1 0-.4z"/><path d="M5.6 7.1l4.3 4.3"/>'),
   pen: svg('<path d="M3 13l.9-3.2 7-7a1.6 1.6 0 0 1 2.3 2.3l-7 7z"/><path d="M9.6 4.1l2.3 2.3"/>'),
@@ -204,7 +204,7 @@ function drawItem(it) {
     el = document.createElement('div'); el.className = 'it ' + it.type; el.dataset.id = it.id;
     if (it.type === 'image') { const im = document.createElement('img'); im.decoding = 'async'; im.draggable = false; el.appendChild(im); }
     if (it.type === 'frame') el.innerHTML = '<div class="fl"><b></b><span></span></div>';
-    if (it.type === 'note') el.dataset.ph = _t('Notatka');
+    if (it.type === 'note') el.dataset.ph = _t('Pisz…');
     if (it.type === 'drawing') el.innerHTML = '<svg preserveAspectRatio="none" fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="hit"/><path class="ln"/></svg>';
     els.set(it.id, el);
     world.appendChild(el);
@@ -503,7 +503,8 @@ async function filesToBlobs(files) {
 /* ---------- notatki i ramki ---------- */
 function addNote(p, text) {
   snapshot();
-  const it = { id: uid(), type: 'note', x: Math.round(p.x), y: Math.round(p.y), w: 320, h: 24, text: text || '', z: Math.max(0, ...board.items.map(i => i.z || 0)) + 1 };
+  // karteczka: pusta powstaje tak, żeby początek tekstu (za marginesem karteczki) wypadł pod kursorem
+  const it = { id: uid(), type: 'note', x: Math.round(p.x - (text ? 0 : 14)), y: Math.round(p.y - (text ? 0 : 22)), w: 220, h: 100, text: text || '', z: Math.max(0, ...board.items.map(i => i.z || 0)) + 1 };
   board.items.push(it); sel = new Set([it.id]); drawAll(); changed();
   if (!text) editNote(it);
   return it;
@@ -976,7 +977,7 @@ main.addEventListener('pointermove', e => {
     const it = drag.item, note = it.type === 'note', ed = drag.c.length === 1 ? drag.c : '', edH = ed === 'l' || ed === 'r', edV = ed === 't' || ed === 'b';
     // notatka: wysokość z tekstu, zmienia się tylko szerokość; środek boku: ten sam rachunek co narożnik, ale druga oś stoi
     const c = ed ? (ed === 'l' ? 'bl' : ed === 't' ? 'tr' : 'br') : note ? 'b' + drag.c[1] : drag.c;
-    const nb = resizeCorner({ x: drag.x0, y: drag.y0, w: drag.w0, h: drag.h0 }, c, edV ? drag.x0 + drag.w0 : w.x + drag.gx, note || edH ? drag.y0 + drag.h0 : w.y + drag.gy, drag.ex, !!drag.ratio, 24, e.altKey, edH ? 'x' : edV ? 'y' : undefined);
+    const nb = resizeCorner({ x: drag.x0, y: drag.y0, w: drag.w0, h: drag.h0 }, c, edV ? drag.x0 + drag.w0 : w.x + drag.gx, note || edH ? drag.y0 + drag.h0 : w.y + drag.gy, drag.ex, !!drag.ratio, note ? 80 : 24, e.altKey, edH ? 'x' : edV ? 'y' : undefined);   // karteczka węższa niż 80 px nie mieści tekstu
     if (!edV) { it.w = Math.round(nb.w); it.x = Math.round(c[1] === 'r' ? drag.x0 : drag.x0 + drag.w0 - it.w); }
     if (!note && !edH) { it.h = Math.round(nb.h); it.y = Math.round(c[0] === 'b' ? drag.y0 : drag.y0 + drag.h0 - it.h); }
     drawItem(it);
@@ -2117,6 +2118,12 @@ window.blatTest = {
       const nt = board.items[board.items.length - 1], ne = nt && els.get(nt.id);
       ok(board.items.length === n0 + 1 && nt.type === 'note' && ne.isContentEditable && md.defaultPrevented, 'kliknięcie narzędziem Notatka zostawia nową notatkę w edycji (nie zabiera jej fokusu)');
       const md2 = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); main.dispatchEvent(md2); ok(!md2.defaultPrevented, 'następne kliknięcie działa już zwyczajnie');
+      // karteczka (prośba Michała 2.12): notatka to żółta karteczka stałej wielkości, kursor stoi w niej pod miejscem kliknięcia, karteczka rośnie z tekstem
+      { const cs = ne ? getComputedStyle(ne) : {}, kr = ne ? ne.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0, height: 0 }, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        ok(cs.backgroundColor === 'rgb(245, 230, 163)' && kr.height * (1 / board.view.z) >= 95 && parseFloat(cs.paddingLeft) >= 10, 'nowa notatka jest żółtą karteczką');
+        ok(kr.left < cx && kr.right > cx && kr.top < cy && kr.bottom > cy && cx - kr.left < 30 * board.view.z && cy - kr.top < 40 * board.view.z, 'karteczka powstaje pod kursorem, początek tekstu przy miejscu kliknięcia');
+        ok(ne && ne.dataset.ph === _t('Pisz…'), 'pusta karteczka zachęca do pisania');
+        if (ne) { const h0 = ne.offsetHeight; ne.textContent = 'wiersz\n'.repeat(12); ok(ne.offsetHeight > h0 + 40, 'karteczka rośnie w dół razem z tekstem'); ne.textContent = ''; } }
       // uchwyty zmiany rozmiaru nie mogą siedzieć w edytowanej notatce: kursor trafiał do środka uchwytu (9 px) i tekst układał się w słupek po jednej literze
       const an = getSelection().anchorNode;
       ok(ne && !ne.querySelector('.hd') && (an === ne || (an && an.parentNode === ne && an.nodeType === 3)), 'edytowana notatka nie ma w środku uchwytów, kursor stoi w samej notatce');

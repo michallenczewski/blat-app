@@ -1,6 +1,6 @@
 // Słownik angielski: klucz = napis polski z _t(...). Sprawdza go scripts/tlumaczenia.mjs.
 window.BLAT_EN = {
-  'Blaty': 'Boards', 'Blaty w': 'Boards in', 'Nowy blat': 'New board', 'Pierwszy blat': 'First board', 'Notatka': 'Note', 'Ramka': 'Frame', 'Zaznaczanie': 'Select',
+  'Blaty': 'Boards', 'Blaty w': 'Boards in', 'Nowy blat': 'New board', 'Pierwszy blat': 'First board', 'Notatka': 'Note', 'Pisz…': 'Write…', 'Ramka': 'Frame', 'Zaznaczanie': 'Select',
   'element': 'item', 'elementy': 'items', 'elementów': 'items',
   'zapisuję…': 'saving…', 'zapisane': 'saved', 'nie udało się zapisać': 'could not save',
   'Zmień nazwę…': 'Rename…', 'Pokaż w Finderze': 'Show in Finder', 'Pokaż w Eksploratorze': 'Show in Explorer', 'Przenieś do kosza': 'Move to Trash',

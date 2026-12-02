@@ -80,9 +80,10 @@ main{grid-row:2;position:relative;overflow:hidden;border-top-left-radius:12px;ba
 .it.frame .fl b{font-weight:500;color:var(--text2);margin-right:6px}
 .it.image img{display:block;width:100%;height:100%;border-radius:3px;-webkit-user-drag:none;pointer-events:none}
 .it.image{border-radius:3px;background:var(--soft)}
-.it.note{font-size:13px;line-height:1.5;color:var(--text2);white-space:pre-wrap;word-wrap:break-word;min-height:20px;outline:none}
-.it.note:empty::before{content:attr(data-ph);color:var(--muted2)}
-.it.note[contenteditable=true],.it.note[contenteditable=plaintext-only]{user-select:text;-webkit-user-select:text;cursor:text;box-shadow:0 0 0 1px var(--line);border-radius:4px;background:var(--card)}
+/* notatka to żółta karteczka: ten sam kolor w jasnym i ciemnym motywie, rośnie w dół razem z tekstem */
+.it.note{box-sizing:border-box;padding:12px 14px;min-height:100px;border-radius:4px;background:#F5E6A3;color:#3D3415;font-size:13px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;outline:none}
+.it.note:empty::before{content:attr(data-ph);color:#8A7A3A}
+.it.note[contenteditable=true],.it.note[contenteditable=plaintext-only]{user-select:text;-webkit-user-select:text;cursor:text;caret-color:#3D3415}
 .it.sel{outline:1.5px solid var(--text);outline-offset:3px}
 .it.frame.sel{outline-offset:0}
 .hd{position:absolute;width:9px;height:9px;background:var(--card);box-shadow:0 0 0 1.5px var(--text);border-radius:2px;z-index:5}
