@@ -230,7 +230,7 @@ function drawItem(it) {
   if (it.type === 'note' && !el.isContentEditable && el.textContent !== (it.text || '')) el.textContent = it.text || '';
   el.classList.toggle('sel', sel.has(it.id));
   let hd = el.querySelector('.hd');
-  const showHd = sel.has(it.id) && it.type !== 'drawing' && soloSel();   // jeden element (kreski zaznaczone razem z nim się nie liczą)
+  const showHd = sel.has(it.id) && it.type !== 'drawing' && soloSel() && !(it.type === 'note' && el.isContentEditable);   // w edytowanej notatce uchwytów nie ma: tekst wpadałby do ich środka   // jeden element (kreski zaznaczone razem z nim się nie liczą)
   if (showHd && !hd) { addHandles(el, it.type === 'frame'); hd = true; }
   if (!showHd && hd) for (const h of el.querySelectorAll('.hd')) h.remove();
   if (hd) scaleHandles(el);
@@ -510,7 +510,9 @@ function addNote(p, text) {
 }
 function editNote(it) {
   const el = els.get(it.id); if (!el) return;
-  el.contentEditable = 'plaintext-only'; el.focus();   // wklejony tekst bez formatowania i obrazków
+  el.contentEditable = 'plaintext-only';   // wklejony tekst bez formatowania i obrazków
+  for (const h of el.querySelectorAll('.hd')) h.remove();   // uchwyty siedzą w elemencie notatki — na czas pisania muszą zniknąć
+  el.focus();
   const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   const done = () => {
     el.contentEditable = 'false'; el.removeEventListener('blur', done);
@@ -1024,10 +1026,13 @@ main.addEventListener('scroll', () => { if (main.scrollLeft || main.scrollTop) {
 main.addEventListener('pointercancel', endDrag);
 main.addEventListener('dblclick', e => {
   if (tool === 'pen') return;   // z mazakiem i gumką dwuklik nic nie dodaje
-  const el = e.target.closest('.it'), it = el && byId(el.dataset.id);
+  // przechwycony wskaźnik (setPointerCapture przy wciśnięciu) kieruje dwuklik na płótno zamiast na element pod kursorem — szukamy go sami
+  const tg = e.target === main ? document.elementFromPoint(e.clientX, e.clientY) || main : e.target;
+  if (!main.contains(tg)) return;
+  const el = tg.closest('.it'), it = el && byId(el.dataset.id);
   if (!it) { addNote(toWorld(e.clientX, e.clientY)); return; }
   if (it.type === 'note') editNote(it);
-  if (it.type === 'frame' && e.target.closest('.fl')) renameFrame(it);
+  if (it.type === 'frame' && tg.closest('.fl')) renameFrame(it);
   if (it.type === 'image') fit([it]);
 });
 // kółko myszy: przybliżanie wokół kursora (albo przesuwanie — w ustawieniach); gładzik dwoma palcami: przesuwanie;
@@ -2112,7 +2117,20 @@ window.blatTest = {
       const nt = board.items[board.items.length - 1], ne = nt && els.get(nt.id);
       ok(board.items.length === n0 + 1 && nt.type === 'note' && ne.isContentEditable && md.defaultPrevented, 'kliknięcie narzędziem Notatka zostawia nową notatkę w edycji (nie zabiera jej fokusu)');
       const md2 = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); main.dispatchEvent(md2); ok(!md2.defaultPrevented, 'następne kliknięcie działa już zwyczajnie');
-      if (ne) ne.dispatchEvent(new FocusEvent('blur')); ok(board.items.length === n0, 'pusta notatka znika po wyjściu z edycji'); setTool('select'); }
+      // uchwyty zmiany rozmiaru nie mogą siedzieć w edytowanej notatce: kursor trafiał do środka uchwytu (9 px) i tekst układał się w słupek po jednej literze
+      const an = getSelection().anchorNode;
+      ok(ne && !ne.querySelector('.hd') && (an === ne || (an && an.parentNode === ne && an.nodeType === 3)), 'edytowana notatka nie ma w środku uchwytów, kursor stoi w samej notatce');
+      if (ne) { drawItem(nt); ok(!ne.querySelector('.hd'), 'przerysowanie w trakcie edycji nie wkłada uchwytów do notatki'); ne.textContent = 'wpisany tekst'; }
+      if (ne) ne.dispatchEvent(new FocusEvent('blur')); ok(byId(nt.id) && byId(nt.id).text === 'wpisany tekst' && ne.querySelectorAll('.hd').length === 4 && ne.textContent === 'wpisany tekst', 'po wyjściu z edycji tekst jest zapisany, a uchwyty wracają');
+      sel = new Set([nt.id]); removeSel(); ok(board.items.length === n0, 'notatka usunięta'); setTool('select');
+      // dwuklik w notatkę otwiera jej edycję także wtedy, gdy zdarzenie przychodzi na płótno (przechwycony wskaźnik kieruje je tam, nie na notatkę) — powstawała druga, nałożona notatka
+      { const dn = addNote(toWorld(r.left + r.width / 2, r.top + 90), 'dwuklik'), de = els.get(dn.id), dr = de.getBoundingClientRect(), nb = board.items.length;
+        main.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: dr.left + 12, clientY: dr.top + dr.height / 2 }));
+        ok(board.items.length === nb && de.isContentEditable, 'dwuklik w notatkę otwiera jej edycję zamiast dodawać nową');
+        if (de.isContentEditable) de.dispatchEvent(new FocusEvent('blur')); else { const x = board.items[board.items.length - 1]; if (x !== dn) els.get(x.id).dispatchEvent(new FocusEvent('blur')); }
+        sel = new Set([dn.id]); removeSel(); }
+      setTool('note'); main.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); main.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      const n2 = board.items[board.items.length - 1], e2 = els.get(n2.id); e2.dispatchEvent(new FocusEvent('blur')); ok(board.items.length === n0, 'pusta notatka znika po wyjściu z edycji'); setTool('select'); }
     this.keys(true); ok(keysOpen() && $('#keys .kc') && $('#keys .kc').getBoundingClientRect().width < innerWidth, 'ściąga skrótów otwiera się i mieści w oknie');
     this.keys(false); ok(!keysOpen(), 'ściąga skrótów się zamyka');
     await api.boardTrash(name); await refreshBoards();
