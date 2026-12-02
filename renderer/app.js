@@ -840,7 +840,11 @@ main.addEventListener('pointerdown', e => {
   if (e.button === 1 || spaceDown || (e.button === 0 && e.altKey && !item && !e.target.classList.contains('hd'))) {   // ⌥ na uchwycie: skalowanie bez przyciągania
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: board.view.x, vy: board.view.y }; main.classList.add('panning');
   } else if (e.button !== 0) return;
-  else if (tool === 'note') { addNote(w); setTool('select'); return; }
+  else if (tool === 'note') {
+    // to samo kliknięcie przeniosłoby zaraz fokus z nowej notatki na płótno, a pusta notatka bez fokusu znika
+    main.addEventListener('mousedown', ev => ev.preventDefault(), { once: true, capture: true });
+    addNote(w); setTool('select'); return;
+  }
   else if (tool === 'pen' && gum) { drag = { kind: 'gum', snap: false }; if (eraseAt(w.x, w.y)) drag.snap = true; }
   else if (tool === 'pen') {
     const P = PENS[penSt.c], sw = penPx(penSt.c, penSt.w) / board.view.z;
@@ -1986,6 +1990,15 @@ window.blatTest = {
       showSettings(); [...$('#menu').querySelectorAll('button')].find(x => x.firstChild.textContent === _t('Przyciski okna w stylu Blatu')).click(); hideMenu(); await new Promise(r => setTimeout(r, 30));
       ok(!$('header #winBtns') && !de.classList.contains('own-btns'), 'wyłączone: znowu przyciski systemowe'); de.classList.replace('frame-win', was); }
     else { showSettings(); ok(!$('#menu').innerText.includes(_t('Przyciski okna w stylu Blatu')), 'na Macu nie ma opcji przycisków okna'); hideMenu(); }
+    // narzędzie Notatka: notatka powstaje już przy wciśnięciu przycisku myszy, a samo kliknięcie przenosiło potem fokus na płótno —
+    // pusta notatka traciła fokus i od razu znikała; kliknięcie, które ją tworzy, nie może już przenosić fokusu
+    { setTool('note'); const n0 = board.items.length, r = main.getBoundingClientRect();
+      main.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      const md = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); main.dispatchEvent(md);
+      const nt = board.items[board.items.length - 1], ne = nt && els.get(nt.id);
+      ok(board.items.length === n0 + 1 && nt.type === 'note' && ne.isContentEditable && md.defaultPrevented, 'kliknięcie narzędziem Notatka zostawia nową notatkę w edycji (nie zabiera jej fokusu)');
+      const md2 = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); main.dispatchEvent(md2); ok(!md2.defaultPrevented, 'następne kliknięcie działa już zwyczajnie');
+      if (ne) ne.dispatchEvent(new FocusEvent('blur')); ok(board.items.length === n0, 'pusta notatka znika po wyjściu z edycji'); setTool('select'); }
     this.keys(true); ok(keysOpen() && $('#keys .kc') && $('#keys .kc').getBoundingClientRect().width < innerWidth, 'ściąga skrótów otwiera się i mieści w oknie');
     this.keys(false); ok(!keysOpen(), 'ściąga skrótów się zamyka');
     await api.boardTrash(name); await refreshBoards();
