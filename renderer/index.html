@@ -90,6 +90,10 @@ main{grid-row:2;position:relative;overflow:hidden;border-top-left-radius:12px;ba
 .hd.tl{left:-8px;top:-8px;cursor:nwse-resize}
 .hd.tr{right:-8px;top:-8px;cursor:nesw-resize}
 .hd.bl{left:-8px;bottom:-8px;cursor:nesw-resize}
+/* ramka: uchwyty na środkach boków, wyśrodkowane na krawędzi */
+.hd.t,.hd.b{width:18px;height:7px;left:calc(50% - 9px);border-radius:4px;cursor:ns-resize}
+.hd.l,.hd.r{width:7px;height:18px;top:calc(50% - 9px);border-radius:4px;cursor:ew-resize}
+.hd.t{top:-4px}.hd.b{bottom:-4px}.hd.l{left:-4px}.hd.r{right:-4px}
 /* przyciąganie: linie pomocnicze (grubość 1 px na ekranie liczy app.js) i odstępy z kreseczkami na końcach */
 #guides{position:absolute;left:0;top:0;pointer-events:none;z-index:100001}
 .gd{position:absolute;background:#FF6B1A}
@@ -101,6 +105,11 @@ main{grid-row:2;position:relative;overflow:hidden;border-top-left-radius:12px;ba
 /* wspólna ramka kilku zaznaczonych z uchwytem do skalowania wszystkich naraz */
 #gbox{position:absolute;pointer-events:none;outline:calc(1px * var(--k, 1)) dashed var(--muted);outline-offset:calc(6px * var(--k, 1))}
 #gbox .hd{pointer-events:auto}
+/* pasek wyrównywania przy zaznaczeniu kilku elementów (położenie liczy app.js) */
+#abar{position:fixed;z-index:40;left:-999px;top:0;display:flex;align-items:center;gap:2px;padding:2px;border-radius:9px;background:var(--menu);box-shadow:var(--menush);opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .12s,transform .3s var(--spring),visibility 0s .12s;-webkit-app-region:no-drag}
+#abar.on{opacity:1;visibility:visible;transform:none;transition:opacity .12s,transform .3s var(--spring)}
+#abar .ib{width:28px;height:26px}
+#abar .sp{width:1px;height:16px;background:var(--line);margin:0 3px;flex:none}
 #marq{position:absolute;box-shadow:inset 0 0 0 1px var(--muted);background:rgba(128,128,128,.08);border-radius:2px;display:none;pointer-events:none}
 .zoom{position:absolute;right:16px;bottom:12px;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);pointer-events:none}
 .zoom b{font-weight:400;color:var(--text2)}
@@ -249,6 +258,7 @@ body.bare.moving #fspill,body.bare #fspill:hover{-webkit-app-region:no-drag}   /
 </main>
 <div id="fspill"><button class="ib" id="pillTop"></button><button class="ib" id="pillUi"></button><button class="ib fsb" id="pillFs"></button></div>
 <div id="keys" role="dialog"></div>
+<div id="abar"></div>
 <div id="menu"></div>
 <div id="hint" role="tooltip"></div>
 <div id="tip"></div>

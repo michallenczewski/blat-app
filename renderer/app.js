@@ -25,6 +25,15 @@ const IC = {
   pin: svg('<g transform="rotate(45 8 8)"><path d="M5.5 2.5h5l-.8 4.5h-3.4z"/><path d="M6.3 7h3.4l1.8 2.5h-7zM8 9.5v4.5"/></g>'),
   pinOn: svg('<g transform="rotate(45 8 8)"><path d="M5.5 2.5h5l-.8 4.5h-3.4z" fill="currentColor"/><path d="M6.3 7h3.4l1.8 2.5h-7zM8 9.5v4.5"/></g>'),
   plus: svg('<path d="M8 3v10M3 8h10"/>', 13),
+  // pasek wyrównywania: linia, do której równamy, i dwa klocki
+  al_left: svg('<path d="M2.5 2.5v11"/><rect x="5" y="4" width="8" height="3" rx=".8"/><rect x="5" y="9" width="4.5" height="3" rx=".8"/>'),
+  al_cx: svg('<path d="M8 2.5v11"/><rect x="3.5" y="4" width="9" height="3" rx=".8"/><rect x="5.5" y="9" width="5" height="3" rx=".8"/>'),
+  al_right: svg('<path d="M13.5 2.5v11"/><rect x="3" y="4" width="8" height="3" rx=".8"/><rect x="6.5" y="9" width="4.5" height="3" rx=".8"/>'),
+  al_top: svg('<path d="M2.5 2.5h11"/><rect x="4" y="5" width="3" height="8" rx=".8"/><rect x="9" y="5" width="3" height="4.5" rx=".8"/>'),
+  al_cy: svg('<path d="M2.5 8h11"/><rect x="4" y="3.5" width="3" height="9" rx=".8"/><rect x="9" y="5.5" width="3" height="5" rx=".8"/>'),
+  al_bottom: svg('<path d="M2.5 13.5h11"/><rect x="4" y="3" width="3" height="8" rx=".8"/><rect x="9" y="6.5" width="3" height="4.5" rx=".8"/>'),
+  al_dx: svg('<path d="M2.5 2.5v11M13.5 2.5v11"/><rect x="6" y="4.5" width="4" height="7" rx=".8"/>'),
+  al_dy: svg('<path d="M2.5 2.5h11M2.5 13.5h11"/><rect x="4.5" y="6" width="7" height="4" rx=".8"/>'),
   ui: svg('<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.2h12"/>'),
   fs: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>') + svg('<path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/>'),
   wmin: svg('<path d="M3.5 8.5h9"/>'),
@@ -222,7 +231,7 @@ function drawItem(it) {
   el.classList.toggle('sel', sel.has(it.id));
   let hd = el.querySelector('.hd');
   const showHd = sel.has(it.id) && it.type !== 'drawing' && soloSel();   // jeden element (kreski zaznaczone razem z nim się nie liczą)
-  if (showHd && !hd) { addHandles(el); hd = true; }
+  if (showHd && !hd) { addHandles(el, it.type === 'frame'); hd = true; }
   if (!showHd && hd) for (const h of el.querySelectorAll('.hd')) h.remove();
   if (hd) scaleHandles(el);
   if (it.type === 'note' && el.isConnected) it.h = Math.max(20, el.offsetHeight);   // wysokość notatki wynika z tekstu
@@ -260,8 +269,8 @@ function applyView() {
   const v = board.view; viewRect = null;
   world.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.z + ')';
   $('#zoomPct').textContent = Math.round(v.z * 100) + '%';
-  clearTimeout(applyView.t);
-  applyView.t = setTimeout(() => { for (const it of board.items) if (it.type === 'image' || it.type === 'drawing' || sel.has(it.id)) drawItem(it); updateGbox(); }, 160);   // podmiana miniatura/pełny obraz po zakończeniu przybliżania
+  clearTimeout(applyView.t); abarMove = true; $('#abar').classList.remove('on');   // pasek wyrównywania wraca, gdy widok stanie
+  applyView.t = setTimeout(() => { abarMove = false; for (const it of board.items) if (it.type === 'image' || it.type === 'drawing' || sel.has(it.id)) drawItem(it); updateGbox(); }, 160);   // podmiana miniatura/pełny obraz po zakończeniu przybliżania
 }
 
 /* ---------- zapis, cofanie ---------- */
@@ -592,8 +601,10 @@ function alignUnits() {
     for (const o of board.items) if (o.type === 'drawing' && !used.has(o.id) && !(o.parent && used.has(o.parent)) && inside(o, u.b)) { u.items.push(o); used.add(o.id); }
   return units;
 }
-function shake(msg) { const b = $('#arrangeBtn'); b.classList.remove('tak', 'nie'); void b.offsetWidth; b.classList.add('nie'); if (msg) tip(msg); }
-function nod() { const b = $('#arrangeBtn'); b.classList.remove('tak', 'nie'); void b.offsetWidth; b.classList.add('tak'); }
+// reaguje przycisk, który wywołał wyrównanie: z paska przy zaznaczeniu albo (skrót, menu) przycisk w górnym pasku
+let reactBtn = null;
+function shake(msg) { const b = reactBtn || $('#arrangeBtn'); b.classList.remove('tak', 'nie'); void b.offsetWidth; b.classList.add('nie'); if (msg) tip(msg); }
+function nod() { const b = reactBtn || $('#arrangeBtn'); b.classList.remove('tak', 'nie'); void b.offsetWidth; b.classList.add('tak'); }
 // Wspólna wysokość (szerokość): mediana zaznaczonych, proporcje obrazów zostają. Lewy górny róg każdego zostaje,
 // a jeśli elementy stały w rzędzie (kolumnie), zostają też odstępy między nimi — nic na siebie nie najeżdża.
 const sameSizeUnits = (units, dim) => units.filter(u => u.items.length === 1 && (u.b.type === 'image' || (dim === 'w' && u.b.type === 'note')));
@@ -662,6 +673,42 @@ function arrangeRows() {
     [_t('Równe odstępy w poziomie'), () => alignSel('dx'), ALTSH + 'H'],
     [_t('Równe odstępy w pionie'), () => alignSel('dy'), ALTSH + 'V'],
   ];
+}
+// pasek wyrównywania przy zaznaczeniu: sam się pojawia nad wspólną ramką, gdy zaznaczone są co najmniej dwa elementy;
+// leży poza płótnem (stała wielkość na ekranie), chowa się na czas przeciągania i ruchu widoku
+const ABAR = [['left', 'A'], ['cx', 'V'], ['right', 'D'], ['top', 'W'], ['cy', 'H'], ['bottom', 'S'], null, ['dx', 'H', 1], ['dy', 'V', 1]];
+const ABAR_T = { left: 'Wyrównaj do lewej', cx: 'Wyrównaj do osi pionowej', right: 'Wyrównaj do prawej', top: 'Wyrównaj do góry', cy: 'Wyrównaj do osi poziomej', bottom: 'Wyrównaj do dołu', dx: 'Równe odstępy w poziomie', dy: 'Równe odstępy w pionie' };
+let abarDown = false, abarMove = false;
+function initAbar() {
+  const bar = $('#abar'); bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', _t('Ułóż i wyrównaj'));
+  for (const r of ABAR) {
+    if (!r) { const sp = document.createElement('span'); sp.className = 'sp'; bar.appendChild(sp); continue; }
+    const b = document.createElement('button'); b.className = 'ib'; b.dataset.how = r[0]; b.innerHTML = IC['al_' + r[0]]; b.title = _t(ABAR_T[r[0]]) + ' (' + (r[2] ? ALTSH : ALT) + r[1] + ')';
+    b.onclick = () => { reactBtn = b; try { alignSel(r[0]); } finally { reactBtn = null; } };
+    bar.appendChild(b);
+  }
+  bar.addEventListener('mousedown', e => e.preventDefault());   // kliknięcie myszą nie zabiera fokusu płótnu (skróty działają dalej)
+  bar.addEventListener('pointerleave', updateAbar);
+  bar.addEventListener('contextmenu', e => e.preventDefault());
+  // kółko i gładzik nad paskiem działają jak nad płótnem (pasek leży poza nim, więc przekazujemy zdarzenie)
+  bar.addEventListener('wheel', e => { e.preventDefault(); main.dispatchEvent(new WheelEvent('wheel', e)); }, { passive: false });
+  main.addEventListener('pointerdown', () => { abarDown = true; updateAbar(); }, true);
+  const up = () => { if (!abarDown) return; abarDown = false; setTimeout(updateAbar); };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  if (window.ResizeObserver) new ResizeObserver(() => updateAbar()).observe(main);
+}
+function updateAbar() {
+  const bar = $('#abar'); if (!bar || !board) return;
+  const list = tool === 'select' && !abarDown && !abarMove && $('#menu').style.display !== 'block' ? selItems().filter(i => i.type !== 'drawing') : [];
+  if (list.length < 2) { bar.classList.remove('on'); return; }
+  if (bar.classList.contains('on') && bar.matches(':hover')) return;   // pod kursorem stoi w miejscu, żeby kolejne kliknięcie trafiło w ten sam przycisk
+  const b = bbox(list), v = board.view, r = main.getBoundingClientRect(), w = bar.offsetWidth, h = bar.offsetHeight;
+  const x1 = r.left + v.x + b.x * v.z, y1 = r.top + v.y + b.y * v.z, x2 = x1 + b.w * v.z, y2 = y1 + b.h * v.z;
+  if (x2 < r.left || x1 > r.right || y2 < r.top || y1 > r.bottom) { bar.classList.remove('on'); return; }   // zaznaczenia nie widać — paska też nie
+  // nad zaznaczeniem; gdy brak tam miejsca — pod nim; gdy zaznaczenie wypełnia płótno od góry do dołu — u góry płótna
+  let top = y1 - 20 - h; if (top < r.top + 8) top = y2 + 20; if (top + h > r.bottom - 8) top = r.top + 8;
+  bar.style.left = Math.round(Math.max(r.left + 8, Math.min(r.right - w - 8, (x1 + x2) / 2 - w / 2))) + 'px'; bar.style.top = Math.round(top) + 'px';
+  bar.classList.add('on');
 }
 function showArrangeMenu(x, y) {
   if (x != null) { showMenu(x, y, arrangeRows()); return; }
@@ -759,23 +806,24 @@ function snapMove(box, exclude, noSnap) {
   return out;
 }
 // Zmiana rozmiaru za narożnik c ('tl', 'tr', 'bl', 'br'): przeciwległy narożnik stoi, przeciągany przyciąga się do linii innych.
-function resizeCorner(b0, c, mx, my, exclude, keepRatio, minW, noSnap) {
+function resizeCorner(b0, c, mx, my, exclude, keepRatio, minW, noSnap, only) {
   const sx = c[1] === 'r' ? 1 : -1, sy = c[0] === 'b' ? 1 : -1;
   const ax = sx > 0 ? b0.x : b0.x + b0.w, ay = sy > 0 ? b0.y : b0.y + b0.h;   // narożnik, który stoi
   // odbicie do przypadku „prawy dolny” względem stojącego narożnika, a potem z powrotem
-  const r = resizeBox({ x: 0, y: 0, w: b0.w, h: b0.h }, (mx - ax) * sx, (my - ay) * sy, exclude, keepRatio, minW, noSnap, { ax, ay, sx, sy });
+  const r = resizeBox({ x: 0, y: 0, w: b0.w, h: b0.h }, (mx - ax) * sx, (my - ay) * sy, exclude, keepRatio, minW, noSnap, { ax, ay, sx, sy }, only);
   return { x: sx > 0 ? ax : ax - r.w, y: sy > 0 ? ay : ay - r.h, w: r.w, h: r.h };
 }
 // zmiana rozmiaru za prawy dolny róg: lewy górny stoi, prawy dolny przyciąga się do linii innych elementów
 // (fr: odbicie z resizeCorner — przeciągany narożnik w układzie świata to ax + sx·x, ay + sy·y)
-function resizeBox(b0, mx, my, exclude, keepRatio, minW, noSnap, fr) {
+// only: 'x' albo 'y' — przyciąga się tylko ta oś (uchwyt na środku boku ramki)
+function resizeBox(b0, mx, my, exclude, keepRatio, minW, noSnap, fr, only) {
   fr = fr || { ax: 0, ay: 0, sx: 1, sy: 1 };
   const toW = (v, a, s) => fr[a] + fr[s] * v, toL = (v, a, s) => (v - fr[a]) * fr[s];
   clearGuides();
   let sx = null, sy = null;
   if (!noSnap) {
     const th = SNAP_PX / board.view.z, { xs, ys } = snapTargets(exclude);
-    sx = bestSnap([toW(mx, 'ax', 'sx')], xs, th); sy = bestSnap([toW(my, 'ay', 'sy')], ys, th);
+    sx = only === 'y' ? null : bestSnap([toW(mx, 'ax', 'sx')], xs, th); sy = only === 'x' ? null : bestSnap([toW(my, 'ay', 'sy')], ys, th);
     if (sx) mx = toL(toW(mx, 'ax', 'sx') + sx.d, 'ax', 'sx'); if (sy) my = toL(toW(my, 'ay', 'sy') + sy.d, 'ay', 'sy');
   }
   let w = Math.max(minW, mx - b0.x), h = Math.max(minW, my - b0.y);
@@ -794,15 +842,21 @@ function resizeBox(b0, mx, my, exclude, keepRatio, minW, noSnap, fr) {
 }
 // wspólna ramka kilku zaznaczonych, z uchwytem do skalowania wszystkich naraz
 // uchwyty zmiany rozmiaru we wszystkich czterech narożnikach; stała wielkość na ekranie w każdym powiększeniu
-const CORNERS = ['tl', 'tr', 'bl', 'br'];
-function addHandles(el) { for (const c of CORNERS) { const h = document.createElement('span'); h.className = 'hd ' + c; h.dataset.c = c; el.appendChild(h); } }
+// ramka ma też uchwyty na środkach boków (t, b, l, r): przesuwają tylko jeden bok
+const CORNERS = ['tl', 'tr', 'bl', 'br'], EDGES = ['t', 'b', 'l', 'r'];
+function addHandles(el, edges) { for (const c of edges ? [...CORNERS, ...EDGES] : CORNERS) { const h = document.createElement('span'); h.className = 'hd ' + c; h.dataset.c = c; el.appendChild(h); } }
 function scaleHandles(el) {
-  const k = 1 / board.view.z;
-  for (const h of el.querySelectorAll('.hd')) { const c = h.dataset.c; h.style.transform = 'scale(' + k + ')'; h.style.transformOrigin = (c[1] === 'l' ? '0' : '100%') + ' ' + (c[0] === 't' ? '0' : '100%'); }
+  const k = 1 / board.view.z, sw = parseFloat(el.style.width) * board.view.z, sh = parseFloat(el.style.height) * board.view.z;
+  for (const h of el.querySelectorAll('.hd')) {
+    const c = h.dataset.c; h.style.transform = 'scale(' + k + ')';
+    if (c.length === 1) { h.style.transformOrigin = '50% 50%'; h.style.display = (c === 't' || c === 'b' ? sw : sh) < 56 ? 'none' : ''; }   // na małej ramce zostają same narożniki
+    else h.style.transformOrigin = (c[1] === 'l' ? '0' : '100%') + ' ' + (c[0] === 't' ? '0' : '100%');
+  }
 }
 function updateGbox() {
   let g = $('#gbox');
   const list = drag && drag.kind === 'gresize' ? null : selItems().filter(i => i.type !== 'drawing');
+  updateAbar();
   if (list && (list.length < 2 || tool !== 'select')) { if (g) g.style.display = 'none'; return; }
   if (!g) { g = document.createElement('div'); g.id = 'gbox'; addHandles(g); world.appendChild(g); }
   const b = list ? bbox(list) : drag.cur, k = 1 / board.view.z;
@@ -863,7 +917,9 @@ main.addEventListener('pointerdown', e => {
     drag = { kind: 'gresize', moved: false, b0, cur: b0, c, kMin: Math.min(1, 24 / minDim), gx: cx - w.x, gy: cy - w.y, ms, start: list.map(o => [o, o.x, o.y, o.w, o.h]) };
   }
   else if (e.target.classList.contains('hd') && item) {
-    const c = e.target.dataset.c || 'br', cx = c[1] === 'r' ? item.x + item.w : item.x, cy = c[0] === 'b' ? item.y + item.h : item.y;
+    // uchwyt na środku boku (jedna litera): chwyt liczy się tylko w osi tego boku
+    const c = e.target.dataset.c || 'br', cx = c.length === 1 ? (c === 'r' ? item.x + item.w : c === 'l' ? item.x : w.x) : c[1] === 'r' ? item.x + item.w : item.x,
+      cy = c.length === 1 ? (c === 'b' ? item.y + item.h : c === 't' ? item.y : w.y) : c[0] === 'b' ? item.y + item.h : item.y;
     drag = { kind: 'resize', moved: false, item, c, x0: item.x, y0: item.y, w0: item.w, h0: item.h, ratio: item.type === 'image' ? item.w / item.h : 0,
       gx: cx - w.x, gy: cy - w.y, kids: kidsOf(item.id).map(k => [k, k.x, k.y, k.w, k.h]) };
     drag.ex = new Set([item.id, ...drag.kids.map(c => c[0].id)]);   // raz na przeciąganie (snapCache)
@@ -915,10 +971,12 @@ main.addEventListener('pointermove', e => {
     updateGbox();
   } else if (drag.kind === 'resize') {
     if (!drag.moved) { drag.moved = true; snapshot(); }   // krok cofania dopiero przy prawdziwej zmianie rozmiaru
-    const it = drag.item, note = it.type === 'note', c = note ? 'b' + drag.c[1] : drag.c;   // notatka: wysokość z tekstu, zmienia się tylko szerokość
-    const nb = resizeCorner({ x: drag.x0, y: drag.y0, w: drag.w0, h: drag.h0 }, c, w.x + drag.gx, note ? drag.y0 + drag.h0 : w.y + drag.gy, drag.ex, !!drag.ratio, 24, e.altKey);
-    it.w = Math.round(nb.w); it.x = Math.round(c[1] === 'r' ? drag.x0 : drag.x0 + drag.w0 - it.w);
-    if (!note) { it.h = Math.round(nb.h); it.y = Math.round(c[0] === 'b' ? drag.y0 : drag.y0 + drag.h0 - it.h); }
+    const it = drag.item, note = it.type === 'note', ed = drag.c.length === 1 ? drag.c : '', edH = ed === 'l' || ed === 'r', edV = ed === 't' || ed === 'b';
+    // notatka: wysokość z tekstu, zmienia się tylko szerokość; środek boku: ten sam rachunek co narożnik, ale druga oś stoi
+    const c = ed ? (ed === 'l' ? 'bl' : ed === 't' ? 'tr' : 'br') : note ? 'b' + drag.c[1] : drag.c;
+    const nb = resizeCorner({ x: drag.x0, y: drag.y0, w: drag.w0, h: drag.h0 }, c, edV ? drag.x0 + drag.w0 : w.x + drag.gx, note || edH ? drag.y0 + drag.h0 : w.y + drag.gy, drag.ex, !!drag.ratio, 24, e.altKey, edH ? 'x' : edV ? 'y' : undefined);
+    if (!edV) { it.w = Math.round(nb.w); it.x = Math.round(c[1] === 'r' ? drag.x0 : drag.x0 + drag.w0 - it.w); }
+    if (!note && !edH) { it.h = Math.round(nb.h); it.y = Math.round(c[0] === 'b' ? drag.y0 : drag.y0 + drag.h0 - it.h); }
     drawItem(it);
     const k = it.w / drag.w0; for (const [kd, x, y, cw, ch] of drag.kids) { kd.x = it.x + (x - drag.x0) * k; kd.y = it.y + (y - drag.y0) * k; kd.w = cw * k; kd.h = ch * k; drawItem(kd); }
   } else if (drag.kind === 'newframe') {
@@ -934,6 +992,7 @@ main.addEventListener('pointermove', e => {
   }
 });
 function endDrag() {
+  if (abarDown) { abarDown = false; setTimeout(updateAbar); }   // także gdy puszczenie przycisku zginęło poza oknem
   if (!drag) return;
   const d = drag; drag = null;
   main.classList.remove('panning'); $('#marq').style.display = 'none'; clearGuides(); snapCache = null;
@@ -1248,11 +1307,11 @@ function showMenu(x, y, rows) {
     b.onclick = () => { hideMenu(); r[1](); };
     m.appendChild(b);
   }
-  m.style.display = 'block';
+  m.style.display = 'block'; $('#abar').classList.remove('on');   // przy otwartym menu pasek wyrównywania znika
   const w = m.offsetWidth, h = Math.min(m.offsetHeight, innerHeight - 16);   // w niskim oknie menu się przewija (max-height w CSS)
   m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
 }
-function hideMenu() { $('#menu').style.display = 'none'; }
+function hideMenu() { const m = $('#menu'); if (m.style.display === 'none') return; m.style.display = 'none'; updateAbar(); }
 addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) hideMenu(); }, true);
 
 /* ---------- pasek, panel boczny ---------- */
@@ -1458,6 +1517,7 @@ function initUi() {
   for (const el of document.querySelectorAll('[data-t]')) el.textContent = _t(el.dataset.t);
   $('#sideBtn').innerHTML = IC.side; $('#sideBtn').title = _t('Panel boczny'); $('#sideBtn').onclick = () => toggleSide();
   $('#newBtn').innerHTML = IC.plus; $('#newBtn').title = _t('Nowy blat') + ' (' + MOD + 'N)'; $('#newBtn').onclick = newBoard;
+  initAbar();
   $('#arrangeBtn').innerHTML = IC.arrange; $('#arrangeBtn').title = _t('Ułóż i wyrównaj'); $('#arrangeBtn').onclick = e => { e.stopPropagation(); showArrangeMenu(); };
   $('#topBtn').onclick = () => toggleTop(); $('#pillTop').onclick = e => { e.stopPropagation(); toggleTop(); }; toggleTop(onTop);
   if (!isMac && api.ownButtons) applyOwnButtons(true);
@@ -1531,6 +1591,13 @@ window.blatTest = {
   frame: name => { frameAround(selItems()); const f = selItems()[0]; const inp = f && els.get(f.id).querySelector('input'); if (inp) { if (name) inp.value = name; inp.blur(); } return f && f.id; },
   bare: v => { toggleBare(v); return isBare(); },
   align: how => alignSel(how),
+  // przesunięcie jednego boku ramki o d (edge: 't', 'b', 'l', 'r'), jak uchwytem na środku boku
+  resizeEdge: (id, edge, d) => { const it = byId(id); if (!it || it.type !== 'frame') return; snapshot();
+    if (edge === 'r') it.w = Math.max(24, it.w + d); else if (edge === 'b') it.h = Math.max(24, it.h + d);
+    else if (edge === 'l') { const w = Math.max(24, it.w - d); it.x += it.w - w; it.w = w; } else if (edge === 't') { const h = Math.max(24, it.h - d); it.y += it.h - h; it.h = h; }
+    drawAll(); changed(); },
+  // pasek wyrównywania przy zaznaczeniu: czy widać i gdzie stoi
+  abar: () => { const b = $('#abar'), r = b.getBoundingClientRect(); return { on: b.classList.contains('on'), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; },
   tool: t => { if (t) setTool(t); return tool; },
   top: v => { toggleTop(v); return onTop; },
   theme: m => { if (m) setThemeMode(m); return themeMode(); },
@@ -1892,6 +1959,53 @@ window.blatTest = {
         // notatka za lewy narożnik: zmienia się szerokość, prawa krawędź stoi
         const nt = byId(this.note(0, 600, 'notatka')); nt.w = 300; sel = new Set([nt.id]); drawAll(); const right0 = nt.x + nt.w, [nx, ny] = scr(nt.x, nt.y), [nx2] = scr(nt.x - 80, 0);
         await drag(els.get(nt.id).querySelector('.hd.tl'), nx, ny, nx2, ny, { altKey: true }); ok(Math.abs(nt.x + nt.w - right0) <= 1 && Math.abs(nt.w - 380) <= 2, 'notatka za lewy narożnik: prawa krawędź stoi'); sel = new Set([nt.id]); removeSel(); }
+      // uchwyty na środkach boków ramki (prośba Michała 2.12): przesuwają tylko jeden bok, zawartość stoi
+      { put(); sel = new Set([c.id]); frameAround([c]); const fi = document.querySelector('.fl input'); if (fi) fi.blur(); const fid = selItems()[0].id; let fr = byId(fid);
+        const pick = () => { rebind(); fr = byId(fid); sel = new Set([fid]); drawAll(); return els.get(fid); };
+        let fe = pick(); fit([a, b, c]); await new Promise(r => setTimeout(r, 30));
+        ok(fe.querySelectorAll('.hd').length === 8 && ['t', 'b', 'l', 'r'].every(k => fe.querySelector('.hd.' + k)), 'zaznaczona ramka ma osiem uchwytów: narożniki i środki boków');
+        const f0 = { x: fr.x, y: fr.y, w: fr.w, h: fr.h }, c0 = { x: c.x, y: c.y, w: c.w, h: c.h }, u0 = undoStack.length;
+        let [p, q] = scr(fr.x + fr.w, fr.y + fr.h / 2), [p2, q2] = scr(fr.x + fr.w + 120, fr.y + fr.h / 2 + 50);
+        if (fe.querySelector('.hd.r')) await drag(fe.querySelector('.hd.r'), p, q, p2, q2, { altKey: true });
+        ok(Math.abs(fr.w - f0.w - 120) <= 2 && fr.x === f0.x && fr.y === f0.y && fr.h === f0.h && c.x === c0.x && c.w === c0.w && undoStack.length === u0 + 1, 'prawy bok ramki: zmienia się tylko szerokość, zawartość stoi');
+        if (undoStack.length > u0) this.undo(); fe = pick();
+        [p, q] = scr(fr.x + fr.w / 2, fr.y); [p2, q2] = scr(fr.x + fr.w / 2 + 40, fr.y - 80);
+        if (fe.querySelector('.hd.t')) await drag(fe.querySelector('.hd.t'), p, q, p2, q2, { altKey: true });
+        ok(Math.abs(fr.y - (f0.y - 80)) <= 2 && Math.abs(fr.y + fr.h - (f0.y + f0.h)) <= 1 && fr.x === f0.x && fr.w === f0.w && c.y === c0.y && c.h === c0.h, 'górny bok ramki: dolny stoi, szerokość bez zmian');
+        if (undoStack.length > u0) this.undo(); fe = pick();
+        [p, q] = scr(fr.x, fr.y + fr.h / 2); [p2, q2] = scr(fr.x - 60, fr.y + fr.h / 2 - 30);
+        if (fe.querySelector('.hd.l')) await drag(fe.querySelector('.hd.l'), p, q, p2, q2, { altKey: true });
+        ok(Math.abs(fr.x - (f0.x - 60)) <= 2 && Math.abs(fr.x + fr.w - (f0.x + f0.w)) <= 1 && fr.y === f0.y && fr.h === f0.h, 'lewy bok ramki: prawy stoi, wysokość bez zmian');
+        if (undoStack.length > u0) this.undo(); fe = pick();
+        [p, q] = scr(fr.x + fr.w / 2, fr.y + fr.h); [p2, q2] = scr(fr.x + fr.w / 2, fr.y + fr.h + 70);
+        if (fe.querySelector('.hd.b')) await drag(fe.querySelector('.hd.b'), p, q, p2, q2, { altKey: true });
+        ok(Math.abs(fr.h - f0.h - 70) <= 2 && fr.y === f0.y && fr.x === f0.x && fr.w === f0.w, 'dolny bok ramki: zmienia się tylko wysokość');
+        if (undoStack.length > u0) this.undo(); pick(); removeSel(); rebind(); }
+      // pasek wyrównywania przy zaznaczeniu (prośba Michała 2.12): pojawia się sam, gdy zaznaczone są co najmniej dwa elementy
+      { put(); sel = new Set([a.id, b.id]); drawAll(); fit([a, b, c]); await new Promise(r => setTimeout(r, 220));
+        const ab = $('#abar'), on = () => !!ab && ab.classList.contains('on'), mr = main.getBoundingClientRect(), r = ab ? ab.getBoundingClientRect() : { left: -1, right: -1, top: -1, bottom: -1 };
+        ok(on() && ab.querySelectorAll('.ib').length === 8, 'przy kilku zaznaczonych pojawia się pasek wyrównywania z ośmioma przyciskami');
+        ok(on() && r.left >= mr.left && r.right <= mr.right && r.top >= mr.top && r.bottom <= mr.bottom, 'pasek wyrównywania mieści się w płótnie');
+        const gr = $('#gbox').getBoundingClientRect(); ok(on() && (r.bottom <= gr.top || r.top >= gr.bottom), 'pasek wyrównywania nie zasłania zaznaczenia');
+        ok(on() && [...ab.querySelectorAll('.ib')].every(x => (x.title || x.dataset.tip || '').length > 3), 'przyciski paska mają podpowiedzi');
+        const bt = ab && ab.querySelector('.ib[data-how="top"]'); if (bt) bt.click(); ok(a.y === b.y && bt && bt.classList.contains('tak'), 'przycisk paska wyrównuje do góry i potwierdza to błyskiem');
+        if (a.y === b.y) { this.undo(); rebind(); } sel = new Set([a.id, b.id]); drawAll();
+        const bd = ab && ab.querySelector('.ib[data-how="dx"]'); if (bd) bd.click(); ok(bd && bd.classList.contains('nie') && b.x === 500, 'równe odstępy przy dwóch elementach: przycisk paska się potrząsa');
+        const ie = els.get(a.id), [ax, ay] = scr(a.x + 20, a.y + 20), P = (t, tg) => tg.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, buttons: t === 'pointerup' ? 0 : 1, clientX: ax, clientY: ay, pointerId: 1 }));
+        P('pointerdown', ie); ok(!on(), 'pasek chowa się na czas przeciągania'); P('pointerup', main); await new Promise(r => setTimeout(r, 30)); ok(on(), 'i wraca po puszczeniu');
+        // po recenzji: zgubione puszczenie przycisku (ruch już bez przycisku) też przywraca pasek
+        P('pointerdown', ie); main.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 0, clientX: ax + 5, clientY: ay + 5, pointerId: 1 })); await new Promise(r => setTimeout(r, 30)); ok(on(), 'pasek wraca także po zgubionym puszczeniu przycisku');
+        showMenu(ax, ay, [['x', () => {}]]); ok(!on(), 'przy otwartym menu paska nie ma'); hideMenu(); ok(on(), 'i wraca po zamknięciu menu');
+        { const v0 = { ...board.view }; board.view.y = -(a.y + a.h + b.h + 400) * board.view.z; applyView(); await new Promise(r => setTimeout(r, 220)); ok(!on(), 'zaznaczenie poza ekranem: paska nie ma');
+          const hh = this.abar().h; board.view.y = main.getBoundingClientRect().height - (Math.min(a.y, b.y) + 30) * board.view.z; applyView(); ok(!on(), 'pasek chowa się na czas ruchu widoku'); await new Promise(r => setTimeout(r, 220));
+          const rr = ab.getBoundingClientRect(), m2 = main.getBoundingClientRect(); ok(on() && rr.top >= m2.top && rr.bottom <= m2.bottom && hh > 0, 'zaznaczenie przy dolnej krawędzi: pasek zostaje w płótnie');
+          board.view.y = (20 - Math.max(a.y + a.h, b.y + b.h)) * board.view.z; applyView(); await new Promise(r => setTimeout(r, 220));
+          const r3 = ab.getBoundingClientRect(); ok(on() && r3.top >= m2.top && r3.bottom <= m2.bottom, 'zaznaczenie przy górnej krawędzi: pasek nie wchodzi na górny pasek programu');
+          board.view = v0; applyView(); await new Promise(r => setTimeout(r, 220)); }
+        { const fid2 = (sel = new Set([c.id]), frameAround([c]), selItems()[0].id), fi2 = document.querySelector('.fl input'); if (fi2) fi2.blur(); const w0 = byId(fid2).w, x0 = byId(fid2).x;
+          this.resizeEdge(fid2, 'l', -40); ok(byId(fid2).w === w0 + 40 && byId(fid2).x === x0 - 40, 'polecenie resizeEdge przesuwa jeden bok ramki'); sel = new Set([fid2]); removeSel(); rebind(); sel = new Set([a.id, b.id]); drawAll(); }
+        setTool('note'); ok(!on(), 'pasek wyrównywania znika przy innym narzędziu'); setTool('select'); ok(on(), 'i wraca przy zaznaczaniu');
+        sel = new Set([a.id]); drawAll(); ok(!on(), 'przy jednym zaznaczonym paska wyrównywania nie ma'); }
       // ===== po recenzji =====
       // przesunięcie samej kreski (bez obrazu pod spodem) nie psuje jej położenia
       { put(); const st = byId(this.stroke([[1300, 600], [1400, 650]])); sel = new Set([st.id]); drawAll(); const [p0, q0] = scr(st.x + 2, st.y + 2);
