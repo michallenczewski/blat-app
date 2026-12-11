@@ -343,7 +343,7 @@ function drawItem(it) {
     el.querySelector('span').textContent = n ? n + ' ' + plural(n, 'element', 'elementy', 'elementów') : '';
   }
   if (it.type === 'note' && !el.isContentEditable && el.textContent !== (it.text || '')) el.textContent = it.text || '';
-  el.classList.toggle('sel', sel.has(it.id));
+  el.classList.toggle('sel', sel.has(it.id)); if (sel.has(it.id)) el.style.setProperty('--k', 1 / board.view.z);   // grubość linii zaznaczenia na ekranie
   let hd = el.querySelector('.hd');
   const showHd = sel.has(it.id) && (it.type === 'shape' ? sel.size === 1 : !isSoft(it) && soloSel()) && !(it.type === 'note' && el.isContentEditable);   // w edytowanej notatce uchwytów nie ma: tekst wpadałby do ich środka   // jeden element (kreski zaznaczone razem z nim się nie liczą)
   if (showHd && !hd) { addHandles(el, it.type === 'frame'); hd = true; }
@@ -385,6 +385,7 @@ function applyView() {
   const v = board.view; viewRect = null;
   world.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.z + ')';
   if (bgMode !== 'none') bgView();
+  if (sel.size && sel.size <= 60) { const k = 1 / v.z; for (const id of sel) { const el = els.get(id); if (el) { el.style.setProperty('--k', k); if (el.querySelector('.hd')) scaleHandles(el); } } const g = $('#gbox'); if (g && g.style.display === 'block') { g.style.setProperty('--k', k); scaleHandles(g); } }   // linia i uchwyty zaznaczenia zostają tej samej wielkości także w trakcie przybliżania
   $('#zoomPct').textContent = Math.round(v.z * 100) + '%';
   clearTimeout(applyView.t); abarMove = true; $('#abar').classList.remove('on');   // pasek wyrównywania wraca, gdy widok stanie
   applyView.t = setTimeout(() => { abarMove = false; for (const it of board.items) if (it.type === 'image' || isSoft(it) || sel.has(it.id)) drawItem(it); updateGbox(); }, 160);   // podmiana miniatura/pełny obraz po zakończeniu przybliżania
@@ -977,8 +978,8 @@ function scaleHandles(el) {
   const k = 1 / board.view.z, sw = parseFloat(el.style.width) * board.view.z, sh = parseFloat(el.style.height) * board.view.z;
   for (const h of el.querySelectorAll('.hd')) {
     const c = h.dataset.c; h.style.transform = 'scale(' + k + ')';
-    if (c.length === 1) { h.style.transformOrigin = '50% 50%'; h.style.display = (c === 't' || c === 'b' ? sw : sh) < 56 ? 'none' : ''; }   // na małej ramce zostają same narożniki
-    else h.style.transformOrigin = (c[1] === 'l' ? '0' : '100%') + ' ' + (c[0] === 't' ? '0' : '100%');
+    h.style.transformOrigin = '50% 50%';   // środek uchwytu stoi na krawędzi, skalujemy wokół niego
+    if (c.length === 1) h.style.display = (c === 't' || c === 'b' ? sw : sh) < 56 ? 'none' : '';   // na małej ramce zostają same narożniki
   }
 }
 function updateGbox() {
@@ -2418,6 +2419,17 @@ window.blatTest = {
     // obrazy mają ostre narożniki: zaokrąglenie skalowało się z przybliżeniem i zjadało krawędź obrazu (prośba Michała 11.12.2026)
     { const im = board.items.find(i => i.type === 'image'), el = im && els.get(im.id);
       ok(el && getComputedStyle(el).borderRadius === '0px' && getComputedStyle(el.firstChild).borderRadius === '0px', 'obraz ma ostre narożniki'); }
+    // zaznaczenie leży na krawędzi: odstęp linii i uchwytów liczony w wymiarach blatu rósł z przybliżeniem i uchwyt wisiał obok narożnika (Michał 11.12.2026)
+    { const [P, Q] = board.items.filter(i => i.type === 'image'), v0 = { ...board.view }, mid = r => [r.left + r.width / 2, r.top + r.height / 2];
+      for (const z of [0.3, 1, 3]) {
+        board.view = { z, x: 100 - P.x * z, y: 100 - P.y * z }; applyView(); sel = new Set([P.id]); drawAll();
+        const el = els.get(P.id), r = el.getBoundingClientRect(), h = el.querySelector('.hd.br'), cs = getComputedStyle(el);
+        const [hx, hy] = h ? mid(h.getBoundingClientRect()) : [0, 0], lw = parseFloat(cs.outlineWidth) * z, off = parseFloat(cs.outlineOffset) * z;
+        ok(h && Math.abs(hx - r.right) < 1.5 && Math.abs(hy - r.bottom) < 1.5, 'uchwyt stoi dokładnie w narożniku obrazu przy przybliżeniu ' + z * 100 + '%');
+        ok(Math.abs(lw - 1.5) < .3 && off <= 0 && off > -1.6, 'linia zaznaczenia leży na krawędzi i ma stałą grubość przy przybliżeniu ' + z * 100 + '%');
+        sel = new Set([P.id, Q.id]); drawAll(); const g = $('#gbox'), gh = g.querySelector('.hd.tl'), gr = g.getBoundingClientRect(), [gx, gy] = mid(gh.getBoundingClientRect());
+        ok(Math.abs(gx - gr.left) < 1.5 && Math.abs(gy - gr.top) < 1.5 && parseFloat(getComputedStyle(g).outlineOffset) <= 0, 'uchwyt wspólnej ramki stoi w jej narożniku przy przybliżeniu ' + z * 100 + '%'); }
+      sel.clear(); board.view = v0; applyView(); drawAll(); }
     // tło płótna do wyboru w ustawieniach: kropki, kratka albo gładkie (prośba Michała 11.12.2026); wzór jedzie i skaluje się z widokiem
     { const was = typeof bgMode === 'string' ? bgMode : 'none', bi = () => getComputedStyle(main).backgroundImage;
       showSettings(); const rows = [...$('#menu').querySelectorAll('button')].map(x => x.firstChild.textContent); hideMenu();
