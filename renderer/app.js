@@ -72,10 +72,12 @@ function movingSet() {
 // parent = id obrazu, na którym ją narysowano (przesuwa się, skaluje i znika razem z nim).
 const PEN = '#E5484D';
 // kolory mazaka (ostatni to półprzezroczysty zakreślacz) i grubości w px na ekranie
-const PENS = [['#E5484D', 'Czerwony'], ['#1a1a19', 'Czarny'], ['#2F5BEA', 'Niebieski'], ['#FFD21F', 'Zakreślacz', true]];
+const PENS = [['#E5484D', 'Czerwony'], ['#1a1a19', 'Czarny'], ['#2F5BEA', 'Niebieski'], ['#30A46C', 'Zielony'], ['#FFD21F', 'Zakreślacz', true]];
 const SIZES = [[2, 'Cienki'], [4, 'Średni'], [8, 'Gruby']];
-let penSt = { c: 0, w: 1 }, gum = false;
-try { Object.assign(penSt, JSON.parse(localStorage.getItem('blatPen') || '{}')); } catch (e) {}
+let penSt = { c: 0, w: 1, pv: 2 }, gum = false;
+// zapamiętany mazak: do wersji 0.4.1 zakreślacz był czwarty (c: 3); od dojścia zielonego (pv: 2) jest piąty
+function penMigrate(o) { o = { ...o }; if (o.pv !== 2) { if (o.c >= 3) o.c++; o.pv = 2; } if (!(o.c >= 0 && o.c < PENS.length)) o.c = 0; return o; }
+try { Object.assign(penSt, penMigrate({ ...penSt, ...JSON.parse(localStorage.getItem('blatPen') || '{}') })); } catch (e) {}
 const penPx = (c, w) => SIZES[w][0] * (PENS[c][2] ? 2.2 : 1);
 function penSel() { return board ? selItems().filter(i => i.type === 'drawing') : []; }
 // zmiana koloru/grubości: na zaznaczonych kreskach albo jako ustawienie mazaka
@@ -1712,12 +1714,20 @@ window.blatTest = {
         // kolory, grubości i gumka
         if (typeof this.pen !== 'function') ok(false, 'mazak: jest polecenie blatTest.pen');
         else {
-          const p0 = this.pen(); this.pen({ c: 3, w: 2 });
+          const HL = PENS.findIndex(p => p[2]), p0 = this.pen(); this.pen({ c: HL, w: 2 });   // zakreślacz szukamy po rodzaju, nie po miejscu na liście (doszedł zielony)
           const hl = byId(this.stroke([[im.x + 30, im.y + 60], [im.x + 160, im.y + 62]]));
           ok(hl && hl.hl === true && hl.c !== PEN && hl.sw > penPx(0, 2) / board.view.z * 1.5, 'zakreślacz zapisuje się jako półprzezroczysta kreska w swoim kolorze');
           this.pen({ c: 1, w: 0 }); const th = byId(this.stroke([[im.x + 30, im.y + 120], [im.x + 160, im.y + 122]]));
           ok(th && th.sw < hl.sw && th.c !== hl.c && !th.hl, 'cienka czarna kreska jest cieńsza od zakreślacza');
           sel = new Set([th.id]); this.pen({ c: 2 }); ok(byId(th.id).c === PENS[2][0], 'kolor zmienia się na zaznaczonej kresce');
+          // zielony mazak (prośba Michała 11.12): stoi w opcjach przed zakreślaczem i zmienia kolor kreski
+          { const G = PENS.findIndex(p => p[1] === 'Zielony'); ok(G > 0 && G < HL && !PENS[G][2], 'mazak ma zielony kolor, przed zakreślaczem');
+            if (G > 0) { this.pen({ c: G }); ok(byId(th.id).c === PENS[G][0], 'zaznaczona kreska zmienia się na zieloną'); setTool('pen'); const dots = [...document.querySelectorAll('#penopts .k')];
+              ok(dots.length === PENS.length && dots[G].title === _t('Zielony'), 'w opcjach mazaka jest zielona kropka z podpowiedzią');
+              await new Promise(r => setTimeout(r, 500));   // opcje wysuwają się przez 0,42 s — mierzymy dopiero po wysunięciu
+              const pr = $('#penopts').getBoundingClientRect(), lr = dots[dots.length - 1].getBoundingClientRect(); ok(lr.right <= pr.right + 1, 'opcje mazaka mieszczą wszystkie kolory'); setTool('select'); sel = new Set([th.id]); }
+            // zapamiętany w starej wersji zakreślacz (wtedy czwarty na liście) zostaje zakreślaczem, a nie robi się zielony
+            ok(penMigrate({ c: 3, w: 1 }).c === HL && penMigrate({ c: 2, w: 1 }).c === 2 && penMigrate({ c: G, w: 1, pv: 2 }).c === G, 'zapamiętany kolor mazaka ze starej wersji przechodzi na właściwy'); }
           sel.clear(); const n1 = board.items.filter(i => i.type === 'drawing').length;
           this.eraseAt(im.x + 90, im.y + 121); ok(!byId(th.id) && board.items.filter(i => i.type === 'drawing').length === n1 - 1, 'gumka usuwa dotkniętą kreskę w całości');
           this.undo(); ok(byId(th.id), 'cofnięcie przywraca wymazaną kreskę');
