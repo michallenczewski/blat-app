@@ -76,7 +76,7 @@ async function readBoard(dir) {
   try { return JSON.parse(await fsp.readFile(path.join(dir, 'board.json'), 'utf8')); }
   catch (err) { return JSON.parse(await fsp.readFile(path.join(dir, 'board.json.bak'), 'utf8')); }   // uszkodzony albo pusty plik → kopia
 }
-const listRow = (name, j) => { const imgs = (j.items || []).filter(i => i.type === 'image'); return { name, count: (j.items || []).filter(i => i.type !== 'drawing').length, thumbs: imgs.slice(0, 2).map(i => i.img && i.img.thumb).filter(Boolean), modified: j.modified || 0 }; };
+const listRow = (name, j) => { const imgs = (j.items || []).filter(i => i.type === 'image'); return { name, count: (j.items || []).filter(i => !['drawing', 'shape', 'arrow'].includes(i.type)).length, thumbs: imgs.slice(0, 2).map(i => i.img && i.img.thumb).filter(Boolean), modified: j.modified || 0 }; };
 ipcMain.handle('boards-list', async () => {
   const dir = boardsDir();
   await fsp.mkdir(dir, { recursive: true });

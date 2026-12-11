@@ -1,5 +1,5 @@
 // Blat — płótno tablicy. Jeden plik, bez frameworka i bez budowania, jak Gapa.
-// Model: board = { v, name, items:[...], view:{x,y,z} }; element: { id, type:'image'|'note'|'frame'|'drawing', x,y,w,h, … }.
+// Model: board = { v, name, items:[...], view:{x,y,z} }; element: { id, type:'image'|'note'|'frame'|'drawing'|'arrow'|'shape', x,y,w,h, … }.
 // Nazwy typów są te same co w webowym Blacie (obraz, notatka, ramka, rysunek), żeby kiedyś wymiana była prosta.
 'use strict';
 const $ = s => document.querySelector(s);
@@ -19,6 +19,12 @@ const IC = {
   frame: svg('<rect x="2.5" y="3.5" width="11" height="9" rx="2"/><path d="M5 6.5h3"/>'),
   gum: svg('<path d="M6.2 13.5h7.3M2.9 9.8l6.6-6.6a1.5 1.5 0 0 1 2.1 0l1.8 1.8a1.5 1.5 0 0 1 0 2.1L7.8 13.5H6.2L2.9 10.2a.3.3 0 0 1 0-.4z"/><path d="M5.6 7.1l4.3 4.3"/>'),
   pen: svg('<path d="M3 13l.9-3.2 7-7a1.6 1.6 0 0 1 2.3 2.3l-7 7z"/><path d="M9.6 4.1l2.3 2.3"/>'),
+  // kształty: kwadracik i strzałka; w pasku rodzaje: strzałka, linia, prostokąt, elipsa
+  shape: svg('<rect x="2.5" y="8.5" width="5" height="5" rx="1"/><path d="M7 9l6-6M9 3h4v4"/>'),
+  k_arrow: svg('<path d="M3.5 12.5l9-9M7.5 3.5h5v5"/>'),
+  k_line: svg('<path d="M3.5 12.5l9-9"/>'),
+  k_rect: svg('<rect x="2.5" y="3.5" width="11" height="9" rx="1"/>'),
+  k_ellipse: svg('<ellipse cx="8" cy="8" rx="5.5" ry="4.5"/>'),
   // porządkowanie: dwa paski jeden pod drugim (w 15 px musi być bardzo proste)
   arrange: svg('<rect x="2.5" y="3.5" width="11" height="3.5" rx="1"/><rect x="2.5" y="9" width="11" height="3.5" rx="1"/>'),
   // przypinka: klasyczna pinezka przechylona o 45° (wybór Michała 25.11.2026); przypięta ma pełną główkę
@@ -64,7 +70,13 @@ const inside = (a, f) => { const cx = a.x + a.w / 2, cy = a.y + a.h / 2; return 
 // zaznaczenie razem z zawartością zaznaczonych ramek
 function movingSet() {
   const m = new Set(sel); for (const id of sel) { const f = byId(id); if (f && f.type === 'frame') for (const o of board.items) if (o.type !== 'frame' && inside(o, f)) m.add(o.id); }
-  for (const o of board.items) if (o.type === 'drawing' && o.parent && m.has(o.parent)) m.add(o.id);   // kreski mazaka jadą ze swoim obrazem
+  for (const o of board.items) if (isMark(o) && o.parent && m.has(o.parent)) m.add(o.id);   // kreski mazaka i kształty jadą ze swoim obrazem
+  return m;
+}
+// do kopii i wycięcia: także strzałki, których wszystkie przyczepione końce są w zbiorze (przy przesuwaniu ich nie dokładamy —
+// przyczepiony koniec idzie za elementem sam, a wolny zostaje na miejscu)
+function withArrows(m) {
+  for (const o of board.items) if (o.type === 'arrow' && (o.a || o.b) && (!o.a || m.has(o.a.id)) && (!o.b || m.has(o.b.id))) m.add(o.id);
   return m;
 }
 /* ---------- mazak ---------- */
@@ -79,21 +91,24 @@ let penSt = { c: 0, w: 1, pv: 2 }, gum = false;
 function penMigrate(o) { o = { ...o }; if (o.pv !== 2) { if (o.c >= 3) o.c++; o.pv = 2; } if (!(o.c >= 0 && o.c < PENS.length)) o.c = 0; return o; }
 try { Object.assign(penSt, penMigrate({ ...penSt, ...JSON.parse(localStorage.getItem('blatPen') || '{}') })); } catch (e) {}
 const penPx = (c, w) => SIZES[w][0] * (PENS[c][2] ? 2.2 : 1);
-function penSel() { return board ? selItems().filter(i => i.type === 'drawing') : []; }
-// zmiana koloru/grubości: na zaznaczonych kreskach albo jako ustawienie mazaka
+// zaznaczone kreski, kształty i strzałki — pasek kolorów i grubości zmienia je wszystkie
+function softSel() { return board ? selItems().filter(isSoft) : []; }
+// zmiana koloru/grubości: na zaznaczonych kreskach, kształtach i strzałkach albo jako ustawienie mazaka (kształtów)
 function setPen(o) {
-  const ds = penSel();
-  if (ds.length && tool !== 'pen') {
+  const ds = softSel();
+  if (ds.length && tool !== 'pen' && tool !== 'shape') {
     snapshot();
     for (const d of ds) {
+      if (d.type !== 'drawing') { if (o.c != null && !PENS[o.c][2]) d.c = PENS[o.c][0]; if (o.w != null) d.sw = SIZES[o.w][0] / board.view.z; continue; }   // kształt nie bywa zakreślaczem
       const ci = o.c != null ? o.c : Math.max(0, PENS.findIndex(p => p[0] === d.c)), cur = d.w / d.bw;
       const wi = o.w != null ? o.w : SIZES.reduce((b, s, i) => Math.abs(s[0] * (d.hl ? 2.2 : 1) - d.sw * cur * board.view.z) < Math.abs(SIZES[b][0] * (d.hl ? 2.2 : 1) - d.sw * cur * board.view.z) ? i : b, 0);
       d.c = PENS[ci][0]; d.hl = !!PENS[ci][2]; d.sw = penPx(ci, wi) / (board.view.z * cur);
     }
     drawAll(); changed(); return;
   }
-  if (o.c != null) penSt.c = o.c; if (o.w != null) penSt.w = o.w;
-  gum = false; try { localStorage.setItem('blatPen', JSON.stringify(penSt)); } catch (e) {}
+  const st = tool === 'shape' ? shapeSt : penSt;
+  if (o.c != null && !(st === shapeSt && PENS[o.c][2])) st.c = o.c; if (o.w != null) st.w = o.w; if (o.k != null && st === shapeSt) st.k = o.k;
+  gum = false; try { localStorage.setItem('blatPen', JSON.stringify(penSt)); localStorage.setItem('blatShape', JSON.stringify(shapeSt)); } catch (e) {}
   renderPenOpts();
 }
 function setGum(v) { if (v && tool !== 'pen') setTool('pen'); if (v && !gum) tip(_t('Gumka: przeciągnij po kreskach · M wraca do mazaka')); gum = !!v; renderPenOpts(); }
@@ -118,21 +133,28 @@ function eraseAt(x, y, noSnap) {
 let penOptsKey = '';
 function renderPenOpts() {
   const box = $('#penopts'); if (!box) return;
-  const ds = tool === 'pen' ? [] : penSel(), show = tool === 'pen' || ds.length > 0;
-  const cur = ds.length ? { c: PENS.findIndex(p => p[0] === ds[0].c), w: -1 } : penSt;
-  const key = [show, cur.c, cur.w, gum, ds.length > 0, _lang].join();
+  // mazak: gumka, kolory, grubości; kształty: rodzaj, kolory bez zakreślacza, grubości; zaznaczone rysunki: kolory i grubości
+  const mode = tool === 'pen' || tool === 'shape' ? tool : '', ds = mode ? [] : softSel(), show = !!mode || ds.length > 0;
+  const hlOk = mode === 'pen' || ds.some(d => d.type === 'drawing');
+  const cur = ds.length ? { c: PENS.findIndex(p => p[0] === ds[0].c), w: -1, k: -1 } : mode === 'shape' ? shapeSt : penSt;
+  const key = [show, mode, cur.c, cur.w, cur.k, gum, ds.length > 0, hlOk, _lang].join();
   main.classList.toggle('gum', tool === 'pen' && gum);
   if (key === penOptsKey) return; penOptsKey = key;
   box.classList.toggle('on', show);
-  box.innerHTML = (ds.length ? '' : '<button class="ib gm' + (gum ? ' wybr' : '') + '" title="' + _t('Gumka') + ' (E)">' + IC.gum + '</button><span class="sp"></span>')
-    + PENS.map(([c, n, hl], i) => '<button class="ib k' + (cur.c === i && !gum ? ' wybr' : '') + '" data-k="' + i + '" title="' + _t(n) + '"><span class="dot" style="background:' + c + (hl ? ';opacity:.75' : '') + '"></span></button>').join('')
+  box.innerHTML = (mode === 'pen' ? '<button class="ib gm' + (gum ? ' wybr' : '') + '" title="' + _t('Gumka') + ' (E)">' + IC.gum + '</button><span class="sp"></span>' : '')
+    + (mode === 'shape' ? KINDS.map(([k, n], i) => '<button class="ib kd' + (cur.k === i ? ' wybr' : '') + '" data-s="' + i + '" title="' + _t(n) + '">' + IC['k_' + k] + '</button>').join('') + '<span class="sp"></span>' : '')
+    + PENS.map(([c, n, hl], i) => hl && !hlOk ? '' : '<button class="ib k' + (cur.c === i && !gum ? ' wybr' : '') + '" data-k="' + i + '" title="' + _t(n) + '"><span class="dot" style="background:' + c + (hl ? ';opacity:.75' : '') + '"></span></button>').join('')
     + '<span class="sp"></span>'
     + SIZES.map(([w, n], i) => '<button class="ib g' + (cur.w === i && !gum ? ' wybr' : '') + '" data-g="' + i + '" title="' + _t(n) + '"><svg width="16" height="16" aria-hidden="true"><line x1="3.5" y1="12.5" x2="12.5" y2="3.5" stroke="currentColor" stroke-linecap="round" stroke-width="' + [1.4, 2.6, 4.4][i] + '"/></svg></button>').join('');
   const g = box.querySelector('.gm'); if (g) g.onclick = () => setGum(!gum);
   box.querySelectorAll('.k').forEach(b => b.onclick = () => setPen({ c: +b.dataset.k }));
   box.querySelectorAll('.g').forEach(b => b.onclick = () => setPen({ w: +b.dataset.g }));
+  box.querySelectorAll('.kd').forEach(b => b.onclick = () => setPen({ k: +b.dataset.s }));
 }
-const kidsOf = id => board.items.filter(o => o.type === 'drawing' && o.parent === id);
+const kidsOf = id => board.items.filter(o => isMark(o) && o.parent === id);
+// punkty, po których poznajemy obraz pod kreską albo kształtem
+const markPts = o => o.type === 'drawing' ? o.pts.map(([px, py]) => [o.x + px * (o.w / o.bw), o.y + py * (o.w / o.bw)])
+  : [[o.x, o.y], [o.x + o.w, o.y], [o.x, o.y + o.h], [o.x + o.w, o.y + o.h], [o.x + o.w / 2, o.y + o.h / 2]];
 function imageUnder(ptsAbs) {
   // od wierzchu: wyższe z, a przy równym z później dodany (tak samo jak na ekranie)
   const imgs = board.items.map((o, n) => [o, n]).filter(([o]) => o.type === 'image').sort((a, b) => ((b[0].z || 0) - (a[0].z || 0)) || (b[1] - a[1])).map(([o]) => o);
@@ -159,12 +181,81 @@ function makeDrawing(ptsAbs, sw, c, hl) {
 }
 // kreski przesunięte bez swojego obrazu szukają obrazu pod sobą
 function reparent(ids) {
-  for (const id of ids) { const o = byId(id); if (o && o.type === 'drawing' && !ids.has(o.parent)) { const k = o.w / o.bw; o.parent = imageUnder(o.pts.map(([px, py]) => [o.x + px * k, o.y + py * k])); } }
+  for (const id of ids) { const o = byId(id); if (o && isMark(o) && !ids.has(o.parent)) o.parent = imageUnder(markPts(o)); }
 }
-// obraz zmienił miejsce lub rozmiar: jego kreski idą za nim (o = stare położenie obrazu)
+// obraz zmienił miejsce lub rozmiar: jego kreski i kształty idą za nim (o = stare położenie obrazu)
 function followParent(im, o) {
   const k = o.w ? im.w / o.w : 1;
-  for (const c of kidsOf(im.id)) { c.x = im.x + (c.x - o.x) * k; c.y = im.y + (c.y - o.y) * k; c.w *= k; c.h *= k; drawItem(c); }
+  for (const c of kidsOf(im.id)) { c.x = im.x + (c.x - o.x) * k; c.y = im.y + (c.y - o.y) * k; c.w *= k; c.h *= k; if (c.type === 'shape') c.sw *= k; drawItem(c); }
+}
+
+/* ---------- kształty i strzałki ---------- */
+// Strzałka i linia to element „arrow” (linia: head: false), prostokąt i elipsa — „shape” (kind: 'rect' | 'ellipse');
+// nazwy jak w Blacie w przeglądarce. Strzałka trzyma końce w świecie (x1, y1, x2, y2), a x, y, w, h to prostokąt wokół nich
+// (zaznaczanie ramką, dopasowanie widoku). Koniec przyczepiony (a, b = { id }) leży zawsze na środku boku elementu;
+// bok wybieramy od nowa przy każdym ruchu tak, żeby droga była najkrótsza (wybór Michała 11.12.2026: tylko środki boków).
+// Kształt to sam kontur w swoim prostokącie, grubość sw w jednostkach świata; narysowany na obrazie ma parent i jedzie z nim.
+const KINDS = [['arrow', 'Strzałka'], ['line', 'Linia'], ['rect', 'Prostokąt'], ['ellipse', 'Elipsa']];
+let shapeSt = { k: 0, c: 1, w: 1 };
+try { Object.assign(shapeSt, JSON.parse(localStorage.getItem('blatShape') || '{}')); } catch (e) {}
+if (!(shapeSt.c >= 0 && shapeSt.c < PENS.length) || PENS[shapeSt.c][2]) shapeSt.c = 1;
+if (!(shapeSt.k >= 0 && shapeSt.k < KINDS.length)) shapeSt.k = 0;
+if (!(shapeSt.w >= 0 && shapeSt.w < SIZES.length)) shapeSt.w = 1;
+function isMark(o) { return o.type === 'drawing' || o.type === 'shape'; }   // rysunek na obrazie: jedzie za nim (parent)
+function isSoft(o) { return isMark(o) || o.type === 'arrow'; }             // bez wyrównywania, przyciągania i liczenia w ramce
+const ANCHOR = { image: 1, note: 1, frame: 1 };
+// spis elementów po id i strzałek przyczepionych do każdego z nich; liczony od nowa, gdy zmieni się lista elementów
+let idxOf = null, itemMap = new Map(), arrowIdx = new Map();
+function indexArrows() {
+  idxOf = board.items; itemMap = new Map(board.items.map(o => [o.id, o])); arrowIdx = new Map();
+  for (const o of board.items) if (o.type === 'arrow') for (const e of [o.a, o.b]) if (e) { if (!arrowIdx.has(e.id)) arrowIdx.set(e.id, []); arrowIdx.get(e.id).push(o); }
+}
+const getItem = id => { if (idxOf !== board.items) indexArrows(); return itemMap.get(id) || byId(id); };
+const sideMids = t => [[t.x + t.w / 2, t.y], [t.x + t.w, t.y + t.h / 2], [t.x + t.w / 2, t.y + t.h], [t.x, t.y + t.h / 2]];
+const dist2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
+const nearestMid = (t, p) => sideMids(t).reduce((b, m) => dist2(m, p) < dist2(b, p) ? m : b);
+// przyczepione końce na środki boków dających najkrótszą drogę; wolne zostają; potem prostokąt wokół końców
+function arrowGeom(o) {
+  const A = o.a && getItem(o.a.id), B = o.b && getItem(o.b.id), N = (v, d) => Number.isFinite(v) ? v : d;
+  if (!(o.sw > 0)) o.sw = 2;   // dane spoza Blatu bez grubości albo końców nie mogą zepsuć rysowania
+  let p = [N(o.x1, N(o.x, 0)), N(o.y1, N(o.y, 0))], q = [N(o.x2, p[0] + N(o.w, 0)), N(o.y2, p[1] + N(o.h, 0))];
+  if (A && B) { let best = Infinity; for (const m of sideMids(A)) for (const n of sideMids(B)) { const d = dist2(m, n); if (d < best - 1e-6) { best = d; p = m; q = n; } } }
+  else if (A) p = nearestMid(A, q); else if (B) q = nearestMid(B, p);
+  o.x1 = p[0]; o.y1 = p[1]; o.x2 = q[0]; o.y2 = q[1];
+  o.x = Math.min(p[0], q[0]); o.y = Math.min(p[1], q[1]); o.w = Math.max(1, Math.abs(q[0] - p[0])); o.h = Math.max(1, Math.abs(q[1] - p[1]));
+}
+// element, do którego przyczepi się koniec w punkcie p: obraz albo notatka pod kursorem (z zapasem 10 px na ekranie),
+// ramka tylko przy swojej krawędzi; z kilku — ten na wierzchu
+function anchorAt(p, ex) {
+  const tol = 10 / board.view.z, ft = 14 / board.view.z; let best = null, bs = -Infinity;
+  for (const o of board.items) {
+    if (!ANCHOR[o.type] || (ex && ex.has(o.id))) continue;
+    if (p.x < o.x - tol || p.x > o.x + o.w + tol || p.y < o.y - tol || p.y > o.y + o.h + tol) continue;
+    if (o.type === 'frame' && Math.min(Math.abs(p.x - o.x), Math.abs(p.x - o.x - o.w), Math.abs(p.y - o.y), Math.abs(p.y - o.y - o.h)) > ft) continue;
+    const s = o.type === 'frame' ? (o.z || 0) - 1e9 : rank.get(o.id) ?? 0;
+    if (s > bs) { bs = s; best = o; }
+  }
+  return best;
+}
+// Shift: kierunek od punktu P co 45°
+function snap45(P, w) {
+  const a = Math.round(Math.atan2(w.y - P[1], w.x - P[0]) / (Math.PI / 4)) * (Math.PI / 4), c = Math.cos(a), s = Math.sin(a), L = (w.x - P[0]) * c + (w.y - P[1]) * s;
+  return { x: P[0] + c * L, y: P[1] + s * L };
+}
+let snapHiId = null;
+function snapHi(id) { if (snapHiId === id) return; const o = snapHiId && els.get(snapHiId); if (o) o.classList.remove('snapto'); snapHiId = id || null; const n = id && els.get(id); if (n) n.classList.add('snapto'); }
+// strzałka przyczepiona do usuniętego elementu zostaje, a jej koniec staje tam, gdzie był
+function detachGone(gone) { for (const o of board.items) if (o.type === 'arrow') for (const E of ['a', 'b']) if (o[E] && gone.has(o[E].id)) o[E] = null; }
+function shiftItem(o, dx, dy) { o.x += dx; o.y += dy; if (o.type === 'arrow') { o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; } }
+// ścieżka strzałki we współrzędnych jej prostokąta; grot to dwie krótkie kreski przy końcu b
+function arrowPath(it) {
+  const x1 = it.x1 - it.x, y1 = it.y1 - it.y, x2 = it.x2 - it.x, y2 = it.y2 - it.y, f = v => Math.round(v * 100) / 100;
+  let d = 'M' + f(x1) + ' ' + f(y1) + 'L' + f(x2) + ' ' + f(y2);
+  if (it.head !== false) {
+    const L = Math.hypot(x2 - x1, y2 - y1), hl = Math.min(L * 0.45, 5 + it.sw * 2.6), an = Math.atan2(y2 - y1, x2 - x1);
+    d += 'M' + f(x2 - hl * Math.cos(an - 0.5)) + ' ' + f(y2 - hl * Math.sin(an - 0.5)) + 'L' + f(x2) + ' ' + f(y2) + 'L' + f(x2 - hl * Math.cos(an + 0.5)) + ' ' + f(y2 - hl * Math.sin(an + 0.5));
+  }
+  return d;
 }
 const toWorld = (cx, cy) => { const r = main.getBoundingClientRect(), v = board.view; return { x: (cx - r.left - v.x) / v.z, y: (cy - r.top - v.y) / v.z }; };
 const centerWorld = () => { const r = main.getBoundingClientRect(); return toWorld(r.left + r.width / 2, r.top + r.height / 2); };
@@ -208,14 +299,36 @@ function drawItem(it) {
     if (it.type === 'frame') el.innerHTML = '<div class="fl"><b></b><span></span></div>';
     if (it.type === 'note') el.dataset.ph = _t('Pisz…');
     if (it.type === 'drawing') el.innerHTML = '<svg preserveAspectRatio="none" fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="hit"/><path class="ln"/></svg>';
+    if (it.type === 'arrow') el.innerHTML = '<svg fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="hit"/><path class="ln"/></svg>';
+    if (it.type === 'shape') { const t = it.kind === 'ellipse' ? 'ellipse' : 'rect'; el.innerHTML = '<svg fill="none" stroke-linejoin="round"><' + t + ' class="hit"/><' + t + ' class="ln"/></svg>'; }
     els.set(it.id, el);
     world.appendChild(el);
   }
+  if (it.type === 'arrow') arrowGeom(it);
   el.style.left = it.x + 'px'; el.style.top = it.y + 'px'; el.style.width = it.w + 'px';
   el.style.height = it.type === 'note' ? 'auto' : it.h + 'px';
-  // kolejność warstw: ramki na dole, potem obrazy i notatki wg (z, kolejność dodania); kreska tuż nad swoim obrazem
-  const rk = rank.get(it.type === 'drawing' ? it.parent : it.id);
-  el.style.zIndex = it.type === 'frame' ? (it.z || 0) : rk == null ? 1000 + 2 * rank.size + 2 + (it.z || 0) : 1000 + 2 * rk + (it.type === 'drawing' ? 1 : 0);
+  // kolejność warstw: ramki na dole, potem obrazy, notatki i strzałki wg (z, kolejność dodania); kreska i kształt tuż nad swoim obrazem
+  const mk = isMark(it), rk = rank.get(mk ? it.parent : it.id);
+  el.style.zIndex = it.type === 'frame' ? (it.z || 0) : rk == null ? 1000 + 2 * rank.size + 2 + (it.z || 0) : 1000 + 2 * rk + (mk ? 1 : 0);
+  if (it.type === 'arrow') {
+    const s = el.firstChild, d = arrowPath(it), ln = s.querySelector('.ln'), hit = s.querySelector('.hit');
+    if (s.dataset.d !== d) { s.dataset.d = d; ln.setAttribute('d', d); hit.setAttribute('d', d); }
+    ln.setAttribute('stroke', it.c || PEN); ln.setAttribute('stroke-width', it.sw); hit.setAttribute('stroke-width', Math.max(it.sw * 1.5, 12 / board.view.z));
+    // zaznaczona sama: kółka na końcach do przepięcia
+    const ae = sel.has(it.id) && sel.size === 1; let hs = el.querySelectorAll('.ae');
+    if (ae && !hs.length) { for (const e of ['a', 'b']) { const h = document.createElement('span'); h.className = 'ae'; h.dataset.e = e; el.appendChild(h); } hs = el.querySelectorAll('.ae'); }
+    if (!ae) hs.forEach(h => h.remove());
+    else for (const h of hs) { const a = h.dataset.e === 'a'; h.style.left = ((a ? it.x1 : it.x2) - it.x) + 'px'; h.style.top = ((a ? it.y1 : it.y2) - it.y) + 'px'; h.style.transform = 'scale(' + 1 / board.view.z + ')'; }
+  }
+  if (it.type === 'shape') {
+    const W = Math.max(0, it.w - it.sw), H = Math.max(0, it.h - it.sw), hit = Math.max(it.sw * 1.5, 12 / board.view.z);
+    el.classList.toggle('free', !it.parent);   // poza obrazem: w ciemnym motywie czarny kontur rysuje się jasno
+    for (const n of el.firstChild.children) {
+      if (it.kind === 'ellipse') { n.setAttribute('cx', it.w / 2); n.setAttribute('cy', it.h / 2); n.setAttribute('rx', W / 2); n.setAttribute('ry', H / 2); }
+      else { n.setAttribute('x', it.sw / 2); n.setAttribute('y', it.sw / 2); n.setAttribute('width', W); n.setAttribute('height', H); }
+      n.setAttribute('stroke-width', n.classList.contains('hit') ? hit : it.sw); if (n.classList.contains('ln')) n.setAttribute('stroke', it.c || PEN);
+    }
+  }
   if (it.type === 'drawing') {
     const s = el.firstChild, d = penPath(it.pts);
     if (s.dataset.d !== d) { s.dataset.d = d; s.setAttribute('viewBox', '0 0 ' + it.bw + ' ' + it.bh); s.querySelector('.ln').setAttribute('d', d); s.querySelector('.hit').setAttribute('d', d); }
@@ -226,17 +339,18 @@ function drawItem(it) {
   if (it.type === 'image') { const im = el.firstChild, s = imgSrc(it); if (im.getAttribute('src') !== s) im.src = s; }
   if (it.type === 'frame') {
     const nb = el.querySelector('.fl b'); if (nb) nb.textContent = it.name || _t('Ramka');   // podczas zmiany nazwy w miejscu <b> jest pole tekstowe
-    const n = board.items.filter(o => o.type !== 'frame' && o.type !== 'drawing' && inside(o, it)).length;
+    const n = board.items.filter(o => o.type !== 'frame' && !isSoft(o) && inside(o, it)).length;
     el.querySelector('span').textContent = n ? n + ' ' + plural(n, 'element', 'elementy', 'elementów') : '';
   }
   if (it.type === 'note' && !el.isContentEditable && el.textContent !== (it.text || '')) el.textContent = it.text || '';
   el.classList.toggle('sel', sel.has(it.id));
   let hd = el.querySelector('.hd');
-  const showHd = sel.has(it.id) && it.type !== 'drawing' && soloSel() && !(it.type === 'note' && el.isContentEditable);   // w edytowanej notatce uchwytów nie ma: tekst wpadałby do ich środka   // jeden element (kreski zaznaczone razem z nim się nie liczą)
+  const showHd = sel.has(it.id) && (it.type === 'shape' ? sel.size === 1 : !isSoft(it) && soloSel()) && !(it.type === 'note' && el.isContentEditable);   // w edytowanej notatce uchwytów nie ma: tekst wpadałby do ich środka   // jeden element (kreski zaznaczone razem z nim się nie liczą)
   if (showHd && !hd) { addHandles(el, it.type === 'frame'); hd = true; }
   if (!showHd && hd) for (const h of el.querySelectorAll('.hd')) h.remove();
   if (hd) scaleHandles(el);
   if (it.type === 'note' && el.isConnected) it.h = Math.max(20, el.offsetHeight);   // wysokość notatki wynika z tekstu
+  if (ANCHOR[it.type]) { if (idxOf !== board.items) indexArrows(); const as = arrowIdx.get(it.id); if (as) for (const a of as) drawItem(a); }   // przyczepione strzałki idą za elementem
 }
 // czy zaznaczony jest dokładnie jeden element (kreski zaznaczone razem z nim się nie liczą); liczone raz na stan zaznaczenia
 // (ważne do zmiany zbioru sel, jego rozmiaru albo liczby elementów; drawAll liczy zawsze od nowa)
@@ -244,7 +358,7 @@ let soloSet = null, soloSize = -1, soloLen = -1, soloVal = false;
 function soloSel() {
   if (soloSet === sel && soloSize === sel.size && soloLen === board.items.length) return soloVal;
   const ids = new Map(board.items.map(o => [o.id, o])); let n = 0;
-  for (const id of sel) { const o = ids.get(id); if (o && o.type !== 'drawing' && ++n > 1) break; }
+  for (const id of sel) { const o = ids.get(id); if (o && !isSoft(o) && ++n > 1) break; }
   soloSet = sel; soloSize = sel.size; soloLen = board.items.length; soloVal = n === 1; return soloVal;
 }
 function plural(n, one, few, many) {
@@ -255,11 +369,11 @@ function plural(n, one, few, many) {
 }
 let rank = new Map();
 function ranks() {
-  rank = new Map(board.items.map((o, n) => [o, n]).filter(([o]) => o.type !== 'frame' && o.type !== 'drawing')
+  rank = new Map(board.items.map((o, n) => [o, n]).filter(([o]) => o.type !== 'frame' && !isMark(o))
     .sort((a, b) => ((a[0].z || 0) - (b[0].z || 0)) || (a[1] - b[1])).map(([o], r) => [o.id, r]));
 }
 function drawAll() {
-  ranks(); renderPenOpts(); soloSet = null;
+  ranks(); indexArrows(); renderPenOpts(); soloSet = null;
   const ids = new Set(board.items.map(i => i.id));
   for (const [id, el] of els) if (!ids.has(id)) { el.remove(); els.delete(id); }
   for (const it of board.items) drawItem(it);   // ramki (z licznikiem zawartości) też tu
@@ -272,7 +386,7 @@ function applyView() {
   world.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.z + ')';
   $('#zoomPct').textContent = Math.round(v.z * 100) + '%';
   clearTimeout(applyView.t); abarMove = true; $('#abar').classList.remove('on');   // pasek wyrównywania wraca, gdy widok stanie
-  applyView.t = setTimeout(() => { abarMove = false; for (const it of board.items) if (it.type === 'image' || it.type === 'drawing' || sel.has(it.id)) drawItem(it); updateGbox(); }, 160);   // podmiana miniatura/pełny obraz po zakończeniu przybliżania
+  applyView.t = setTimeout(() => { abarMove = false; for (const it of board.items) if (it.type === 'image' || isSoft(it) || sel.has(it.id)) drawItem(it); updateGbox(); }, 160);   // podmiana miniatura/pełny obraz po zakończeniu przybliżania
 }
 
 /* ---------- zapis, cofanie ---------- */
@@ -520,7 +634,7 @@ function editNote(it) {
   const done = () => {
     el.contentEditable = 'false'; el.removeEventListener('blur', done);
     const t = el.innerText.replace(/\n+$/, '');
-    if (!t.trim()) { if (it.text) snapshot(); board.items = board.items.filter(i => i !== it); sel.delete(it.id); drawAll(); changed(); return; }   // notatka z tekstem: usunięcie da się cofnąć
+    if (!t.trim()) { if (it.text) snapshot(); board.items = board.items.filter(i => i !== it); detachGone(new Set([it.id])); sel.delete(it.id); drawAll(); changed(); return; }   // notatka z tekstem: usunięcie da się cofnąć
     if (t !== it.text) { snapshot(); it.text = t; changed(); }
     drawItem(it);
   };
@@ -549,9 +663,9 @@ function renameFrame(f) {
 /* ---------- układanie ---------- */
 // zaznaczone obrazy (albo zawartość zaznaczonej ramki) w równych rzędach, od lewego górnego rogu zaznaczenia
 function arrange() {
-  let list = selItems().filter(i => i.type !== 'frame' && i.type !== 'drawing');
+  let list = selItems().filter(i => i.type !== 'frame' && !isSoft(i));
   let frame = null;
-  if (!list.length) { const f = selItems().find(i => i.type === 'frame'); if (f) { frame = f; list = board.items.filter(o => o.type !== 'frame' && o.type !== 'drawing' && inside(o, f)); } }
+  if (!list.length) { const f = selItems().find(i => i.type === 'frame'); if (f) { frame = f; list = board.items.filter(o => o.type !== 'frame' && !isSoft(o) && inside(o, f)); } }
   if (list.length < 2) { const b = $('#arrangeBtn'); b.classList.remove('nie'); void b.offsetWidth; b.classList.add('nie'); tip(_t('Zaznacz co najmniej dwa obrazy')); return; }
   snapshot();
   const kids = list.flatMap(i => kidsOf(i.id));
@@ -585,7 +699,12 @@ function glide(items, before) {
     els2.push(el);
   }
   if (!els2.length) return;
+  // przyczepione strzałki stoją od razu w nowym miejscu — chowamy je, póki obrazy nie dojadą
+  const ids = new Set(items.map(i => i.id)), fade = [];
+  for (const a of board.items) if (a.type === 'arrow' && !ids.has(a.id) && ((a.a && ids.has(a.a.id)) || (a.b && ids.has(a.b.id)))) { const el = els.get(a.id); if (el) { el.style.transition = 'none'; el.style.opacity = '0'; fade.push(el); } }
   void world.offsetWidth;
+  const late = 480 + Math.min((els2.length - 1) * 12, 160);
+  fade.forEach(el => { el.style.transition = 'opacity .2s ease ' + late + 'ms'; el.style.opacity = ''; el.addEventListener('transitionend', function f() { el.style.transition = ''; el.removeEventListener('transitionend', f); }); });
   els2.forEach((el, n) => { el.style.transition = 'transform .5s var(--spring) ' + Math.min(n * 12, 160) + 'ms'; el.style.transform = ''; el.addEventListener('transitionend', done); });
 }
 
@@ -593,9 +712,9 @@ function glide(items, before) {
 /* ---------- wyrównywanie i rozkładanie (menu przycisku układania, prawy przycisk, skróty ⌥ / Alt) ---------- */
 // Jednostki: ramka razem z zawartością albo pojedynczy obraz lub notatka; kreski mazaka jadą za swoim obrazem.
 function alignUnits() {
-  const list = selItems().filter(i => i.type !== 'drawing'), used = new Set(), units = [];
+  const list = selItems().filter(i => !isSoft(i)), used = new Set(), units = [];
   for (const f of list.filter(i => i.type === 'frame')) {
-    const items = [f, ...board.items.filter(o => o.type !== 'frame' && o.type !== 'drawing' && !used.has(o.id) && inside(o, f))];
+    const items = [f, ...board.items.filter(o => o.type !== 'frame' && !isSoft(o) && !used.has(o.id) && inside(o, f))];
     items.forEach(o => used.add(o.id));
     units.push({ b: f, items });
   }
@@ -603,7 +722,10 @@ function alignUnits() {
   // kreski na tle ramki jadą z ramką bezpośrednio — tylko te, których obraz nie jest w żadnej jednostce
   // (kreski obrazów jadą za nimi przez followParent; inaczej kreska przesunęłaby się dwa razy)
   for (const u of units) if (u.b.type === 'frame')
-    for (const o of board.items) if (o.type === 'drawing' && !used.has(o.id) && !(o.parent && used.has(o.parent)) && inside(o, u.b)) { u.items.push(o); used.add(o.id); }
+    for (const o of board.items) if (isMark(o) && !used.has(o.id) && !(o.parent && used.has(o.parent)) && inside(o, u.b)) { u.items.push(o); used.add(o.id); }
+  // wolne (nieprzyczepione) strzałki w ramce też jadą z nią; przyczepione idą za swoimi elementami same
+  for (const u of units) if (u.b.type === 'frame')
+    for (const o of board.items) if (o.type === 'arrow' && !o.a && !o.b && !used.has(o.id) && inside(o, u.b)) { u.items.push(o); used.add(o.id); }
   return units;
 }
 // reaguje przycisk, który wywołał wyrównanie: z paska przy zaznaczeniu albo (skrót, menu) przycisk w górnym pasku
@@ -638,7 +760,7 @@ function alignSel(how) {
   const moved = [...new Set(units.flatMap(u => u.items.flatMap(i => [i, ...kidsOf(i.id)])))], before = new Map(moved.map(i => [i.id, { x: i.x, y: i.y, w: i.w, h: i.h }]));
   const all = bbox(units.map(u => u.b)), redo0 = redoStack.slice();
   snapshot();
-  const move = (u, dx, dy) => { dx = Math.round(dx); dy = Math.round(dy); if (!dx && !dy) return; for (const i of u.items) { const o = { x: i.x, y: i.y, w: i.w, h: i.h }; i.x += dx; i.y += dy; if (i.type === 'image') followParent(i, o); } };
+  const move = (u, dx, dy) => { dx = Math.round(dx); dy = Math.round(dy); if (!dx && !dy) return; for (const i of u.items) { const o = { x: i.x, y: i.y, w: i.w, h: i.h }; shiftItem(i, dx, dy); if (i.type === 'image') followParent(i, o); } };
   if (how === 'left') units.forEach(u => move(u, all.x - u.b.x, 0));
   else if (how === 'right') units.forEach(u => move(u, all.x + all.w - u.b.x - u.b.w, 0));
   else if (how === 'cx') units.forEach(u => move(u, all.x + all.w / 2 - u.b.x - u.b.w / 2, 0));
@@ -704,7 +826,7 @@ function initAbar() {
 }
 function updateAbar() {
   const bar = $('#abar'); if (!bar || !board) return;
-  const list = tool === 'select' && !abarDown && !abarMove && $('#menu').style.display !== 'block' ? selItems().filter(i => i.type !== 'drawing') : [];
+  const list = tool === 'select' && !abarDown && !abarMove && $('#menu').style.display !== 'block' ? selItems().filter(i => !isSoft(i)) : [];
   if (list.length < 2) { bar.classList.remove('on'); return; }
   if (bar.classList.contains('on') && bar.matches(':hover')) return;   // pod kursorem stoi w miejscu, żeby kolejne kliknięcie trafiło w ten sam przycisk
   const b = bbox(list), v = board.view, r = main.getBoundingClientRect(), w = bar.offsetWidth, h = bar.offsetHeight;
@@ -734,7 +856,7 @@ function snapTargets(exclude) {
   const v = board.view, x0 = -v.x / v.z, y0 = -v.y / v.z, x1 = x0 + main.clientWidth / v.z, y1 = y0 + main.clientHeight / v.z;
   const xs = [], ys = [], boxes = [];
   for (const o of board.items) {
-    if (exclude.has(o.id) || o.type === 'drawing') continue;
+    if (exclude.has(o.id) || isSoft(o)) continue;
     if (o.x > x1 || o.x + o.w < x0 || o.y > y1 || o.y + o.h < y0) continue;   // tylko to, co widać
     xs.push({ v: o.x, b: o }, { v: o.x + o.w / 2, b: o }, { v: o.x + o.w, b: o });
     ys.push({ v: o.y, b: o }, { v: o.y + o.h / 2, b: o }, { v: o.y + o.h, b: o });
@@ -860,7 +982,7 @@ function scaleHandles(el) {
 }
 function updateGbox() {
   let g = $('#gbox');
-  const list = drag && drag.kind === 'gresize' ? null : selItems().filter(i => i.type !== 'drawing');
+  const list = drag && drag.kind === 'gresize' ? null : selItems().filter(i => !isSoft(i));
   updateAbar();
   if (list && (list.length < 2 || tool !== 'select')) { if (g) g.style.display = 'none'; return; }
   if (!g) { g = document.createElement('div'); g.id = 'gbox'; addHandles(g); world.appendChild(g); }
@@ -896,9 +1018,24 @@ main.addEventListener('pointerdown', e => {
   main.focus({ preventScroll: true });
   hideMenu();
   const w = toWorld(e.clientX, e.clientY);
-  if (e.button === 1 || spaceDown || (e.button === 0 && e.altKey && !item && !e.target.classList.contains('hd'))) {   // ⌥ na uchwycie: skalowanie bez przyciągania
+  if (e.button === 1 || spaceDown || (e.button === 0 && e.altKey && !item && !e.target.classList.contains('hd') && tool !== 'shape')) {   // ⌥ na uchwycie: skalowanie bez przyciągania
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: board.view.x, vy: board.view.y }; main.classList.add('panning');
   } else if (e.button !== 0) return;
+  else if (e.target.classList.contains('ae') && item) drag = { kind: 'aend', o: item, end: e.target.dataset.e, moved: false, sx: e.clientX, sy: e.clientY };   // koniec zaznaczonej strzałki
+  else if (tool === 'shape') {
+    const K = KINDS[shapeSt.k][0], c = PENS[shapeSt.c][0], sw = SIZES[shapeSt.w][0] / board.view.z, redo0 = redoStack.slice();
+    snapshot(); sel.clear();
+    const z = Math.max(0, ...board.items.map(i => i.z || 0)) + 1;
+    if (K === 'arrow' || K === 'line') {
+      const an = e.altKey ? null : anchorAt(w), o = { id: uid(), type: 'arrow', x1: w.x, y1: w.y, x2: w.x, y2: w.y, a: an ? { id: an.id } : null, b: null, c, sw, head: K === 'arrow', z };
+      board.items.push(o); drawAll();
+      drag = { kind: 'aend', o, end: 'b', moved: false, isNew: true, redo0, sx: e.clientX, sy: e.clientY };
+    } else {
+      const o = { id: uid(), type: 'shape', kind: K, x: w.x, y: w.y, w: 1, h: 1, c, sw, z };
+      board.items.push(o); drawAll();
+      drag = { kind: 'newshape', o, ox: w.x, oy: w.y, redo0 };
+    }
+  }
   else if (tool === 'note') {
     // to samo kliknięcie przeniosłoby zaraz fokus z nowej notatki na płótno, a pusta notatka bez fokusu znika
     main.addEventListener('mousedown', ev => ev.preventDefault(), { once: true, capture: true });
@@ -915,25 +1052,25 @@ main.addEventListener('pointerdown', e => {
   else if (tool === 'frame') { const redo0 = redoStack.slice(); snapshot(); const f = { id: uid(), type: 'frame', x: w.x, y: w.y, w: 1, h: 1, name: _t('Ramka'), z: 0 }; board.items.push(f); sel = new Set([f.id]); drawAll(); drag = { kind: 'newframe', f, ox: w.x, oy: w.y, redo0 }; }
   else if (e.target.classList.contains('hd') && e.target.closest('#gbox')) {
     // skalowanie kilku zaznaczonych naraz: wszystko (z zawartością ramek i kreskami) rośnie od lewego górnego rogu
-    const ms = movingSet(), list = [...ms].map(byId).filter(Boolean), b0 = bbox(list.filter(i => i.type !== 'drawing'));
+    const ms = movingSet(), list = [...ms].map(byId).filter(Boolean), b0 = bbox(list.filter(i => !isSoft(i)));
     // najmniejszy element nie schodzi poniżej 24 px (chyba że już był mniejszy — wtedy nie zmniejszamy wcale)
-    const minDim = Math.min(...list.filter(i => i.type !== 'drawing').map(i => Math.min(i.w, i.type === 'note' ? i.w : i.h)));
+    const minDim = Math.min(...list.filter(i => !isSoft(i)).map(i => Math.min(i.w, i.type === 'note' ? i.w : i.h)));
     const c = e.target.dataset.c || 'br', cx = c[1] === 'r' ? b0.x + b0.w : b0.x, cy = c[0] === 'b' ? b0.y + b0.h : b0.y;
-    drag = { kind: 'gresize', moved: false, b0, cur: b0, c, kMin: Math.min(1, 24 / minDim), gx: cx - w.x, gy: cy - w.y, ms, start: list.map(o => [o, o.x, o.y, o.w, o.h]) };
+    drag = { kind: 'gresize', moved: false, b0, cur: b0, c, kMin: Math.min(1, 24 / minDim), gx: cx - w.x, gy: cy - w.y, ms, start: list.map(o => [o, o.x, o.y, o.w, o.h, o.sw, o.x1, o.y1, o.x2, o.y2]) };
   }
   else if (e.target.classList.contains('hd') && item) {
     // uchwyt na środku boku (jedna litera): chwyt liczy się tylko w osi tego boku
     const c = e.target.dataset.c || 'br', cx = c.length === 1 ? (c === 'r' ? item.x + item.w : c === 'l' ? item.x : w.x) : c[1] === 'r' ? item.x + item.w : item.x,
       cy = c.length === 1 ? (c === 'b' ? item.y + item.h : c === 't' ? item.y : w.y) : c[0] === 'b' ? item.y + item.h : item.y;
     drag = { kind: 'resize', moved: false, item, c, x0: item.x, y0: item.y, w0: item.w, h0: item.h, ratio: item.type === 'image' ? item.w / item.h : 0,
-      gx: cx - w.x, gy: cy - w.y, kids: kidsOf(item.id).map(k => [k, k.x, k.y, k.w, k.h]) };
+      gx: cx - w.x, gy: cy - w.y, kids: kidsOf(item.id).map(k => [k, k.x, k.y, k.w, k.h, k.sw]) };
     drag.ex = new Set([item.id, ...drag.kids.map(c => c[0].id)]);   // raz na przeciąganie (snapCache)
   } else if (item) {
     if (e.shiftKey || e.metaKey || e.ctrlKey) { sel.has(item.id) ? sel.delete(item.id) : sel.add(item.id); }
     else if (!sel.has(item.id)) sel = new Set([item.id]);
     // ramka przesuwa się razem z tym, co w niej leży
-    const moving = movingSet(), start = [...moving].map(id => { const o = byId(id); return [o, o.x, o.y]; });
-    const solid = start.map(s => s[0]).filter(o => o.type !== 'drawing');   // sama kreska: przyciąga się jej prostokąt
+    const moving = movingSet(), start = [...moving].map(id => { const o = byId(id); return [o, o.x, o.y, o.x1, o.y1, o.x2, o.y2]; });
+    const solid = start.map(s => s[0]).filter(o => !isSoft(o));   // sama kreska: przyciąga się jej prostokąt
     drag = { kind: 'move', ox: w.x, oy: w.y, start, moved: false, moving, box0: bbox(solid.length ? solid : start.map(s => s[0])) };
     drawAll();
   } else {
@@ -941,7 +1078,7 @@ main.addEventListener('pointerdown', e => {
     drag = { kind: 'marq', ox: w.x, oy: w.y, sx: e.clientX, sy: e.clientY, base: new Set(sel) };
     drawAll();
   }
-  main.setPointerCapture(e.pointerId);
+  try { main.setPointerCapture(e.pointerId); } catch (er) {}   // sztuczne zdarzenia sprawdzianów nie mają prawdziwego wskaźnika
 });
 main.addEventListener('pointermove', e => {
   if (!drag) return;
@@ -961,10 +1098,11 @@ main.addEventListener('pointermove', e => {
   else if (drag.kind === 'move') {
     let dx = w.x - drag.ox, dy = w.y - drag.oy;
     if (!drag.moved && Math.hypot(dx, dy) * board.view.z < 3) return;
+    if (!drag.moved && drag.start.every(([o]) => o.type === 'arrow' && o.a && o.b)) return;   // strzałka przyczepiona z obu stron stoi przy swoich elementach
     if (!drag.moved) { drag.moved = true; snapshot(); }
     const b = snapMove({ ...drag.box0, x: drag.box0.x + dx, y: drag.box0.y + dy }, drag.moving, e.altKey);   // ⌥ / Alt: bez przyciągania
     dx = b.x - drag.box0.x; dy = b.y - drag.box0.y;
-    for (const [o, x, y] of drag.start) { o.x = Math.round(x + dx); o.y = Math.round(y + dy); drawItem(o); }
+    for (const [o, x, y, x1, y1, x2, y2] of drag.start) { if (o.type === 'arrow') { o.x1 = x1 + dx; o.y1 = y1 + dy; o.x2 = x2 + dx; o.y2 = y2 + dy; } else { o.x = Math.round(x + dx); o.y = Math.round(y + dy); } drawItem(o); }
     updateGbox();
   } else if (drag.kind === 'gresize') {
     if (!drag.moved) { drag.moved = true; snapshot(); }
@@ -972,7 +1110,10 @@ main.addEventListener('pointermove', e => {
     if (nb.w / b0.w < drag.kMin) clearGuides();   // przy dolnej granicy ramka nie stoi na linii, do której przyciągnęło
     const W = b0.w * k, H = b0.h * k, X = c[1] === 'r' ? b0.x : b0.x + b0.w - W, Y = c[0] === 'b' ? b0.y : b0.y + b0.h - H;   // przeciwległy narożnik stoi
     drag.cur = { x: X, y: Y, w: W, h: H };
-    for (const [o, x, y, ow, oh] of drag.start) { o.x = X + (x - b0.x) * k; o.y = Y + (y - b0.y) * k; o.w = ow * k; if (o.type !== 'note') o.h = oh * k; drawItem(o); }
+    for (const [o, x, y, ow, oh, sw, x1, y1, x2, y2] of drag.start) {
+      if (o.type === 'arrow') { o.x1 = X + (x1 - b0.x) * k; o.y1 = Y + (y1 - b0.y) * k; o.x2 = X + (x2 - b0.x) * k; o.y2 = Y + (y2 - b0.y) * k; drawItem(o); continue; }
+      o.x = X + (x - b0.x) * k; o.y = Y + (y - b0.y) * k; o.w = ow * k; if (o.type !== 'note') o.h = oh * k; if (o.type === 'shape') o.sw = sw * k; drawItem(o);
+    }
     updateGbox();
   } else if (drag.kind === 'resize') {
     if (!drag.moved) { drag.moved = true; snapshot(); }   // krok cofania dopiero przy prawdziwej zmianie rozmiaru
@@ -983,7 +1124,20 @@ main.addEventListener('pointermove', e => {
     if (!edV) { it.w = Math.round(nb.w); it.x = Math.round(c[1] === 'r' ? drag.x0 : drag.x0 + drag.w0 - it.w); }
     if (!note && !edH) { it.h = Math.round(nb.h); it.y = Math.round(c[0] === 'b' ? drag.y0 : drag.y0 + drag.h0 - it.h); }
     drawItem(it);
-    const k = it.w / drag.w0; for (const [kd, x, y, cw, ch] of drag.kids) { kd.x = it.x + (x - drag.x0) * k; kd.y = it.y + (y - drag.y0) * k; kd.w = cw * k; kd.h = ch * k; drawItem(kd); }
+    const k = it.w / drag.w0; for (const [kd, x, y, cw, ch, csw] of drag.kids) { kd.x = it.x + (x - drag.x0) * k; kd.y = it.y + (y - drag.y0) * k; kd.w = cw * k; kd.h = ch * k; if (kd.type === 'shape') kd.sw = csw * k; drawItem(kd); }
+  } else if (drag.kind === 'aend') {
+    // koniec strzałki: przyczepia się do elementu pod kursorem (⌥ / Alt: nie), Shift prostuje względem drugiego końca
+    const o = drag.o, E = drag.end, oth = E === 'a' ? 'b' : 'a';
+    if (!drag.moved) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 3) return; drag.moved = true; if (!drag.isNew) snapshot(); }
+    const p = e.shiftKey ? snap45(E === 'a' ? [o.x2, o.y2] : [o.x1, o.y1], w) : w;
+    const an = e.altKey ? null : anchorAt(p, o[oth] ? new Set([o[oth].id]) : null);
+    o[E] = an ? { id: an.id } : null;
+    if (E === 'a') { o.x1 = p.x; o.y1 = p.y; } else { o.x2 = p.x; o.y2 = p.y; }
+    drawItem(o); snapHi(an && an.id);
+  } else if (drag.kind === 'newshape') {
+    const o = drag.o; let dx = w.x - drag.ox, dy = w.y - drag.oy;
+    if (e.shiftKey) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx < 0 ? -1 : 1) * m; dy = (dy < 0 ? -1 : 1) * m; }   // kwadrat, koło
+    o.x = Math.min(drag.ox, drag.ox + dx); o.y = Math.min(drag.oy, drag.oy + dy); o.w = Math.abs(dx); o.h = Math.abs(dy); drawItem(o);
   } else if (drag.kind === 'newframe') {
     const f = drag.f; f.x = Math.min(drag.ox, w.x); f.y = Math.min(drag.oy, w.y); f.w = Math.abs(w.x - drag.ox); f.h = Math.abs(w.y - drag.oy); drawItem(f);
   } else if (drag.kind === 'marq') {
@@ -1011,10 +1165,23 @@ function endDrag() {
     reparent(new Set(d.start.map(([o]) => o.id)));
     changed(); frameCounts();
   }
-  if (d.kind === 'resize' && d.moved) { changed(); drawItem(d.item); frameCounts(); }
+  if (d.kind === 'resize' && d.moved) { if (d.item.type === 'shape') reparent(new Set([d.item.id])); changed(); drawItem(d.item); frameCounts(); }
   if (d.kind === 'gresize' && d.moved) {
-    for (const [o] of d.start) { o.x = Math.round(o.x); o.y = Math.round(o.y); o.w = Math.max(1, Math.round(o.w)); if (o.type !== 'note') o.h = Math.max(1, Math.round(o.h)); }
+    for (const [o] of d.start) { if (o.type === 'arrow') continue; o.x = Math.round(o.x); o.y = Math.round(o.y); o.w = Math.max(1, Math.round(o.w)); if (o.type !== 'note') o.h = Math.max(1, Math.round(o.h)); }
     changed(); frameCounts();
+  }
+  // nowa strzałka albo kształt za krótki (samo kliknięcie): jakby go nie było
+  const drop = o => { board.items = board.items.filter(i => i !== o); undoStack.pop(); redoStack.length = 0; redoStack.push(...d.redo0); };
+  if (d.kind === 'aend') {
+    snapHi(null);
+    const o = d.o;
+    if (d.isNew && (!d.moved || Math.hypot(o.x2 - o.x1, o.y2 - o.y1) * board.view.z < 8)) drop(o);
+    else if (d.moved) changed();
+  }
+  if (d.kind === 'newshape') {
+    const o = d.o, z = board.view.z;
+    if (o.w * z < 6 || o.h * z < 6) drop(o);
+    else { o.x = Math.round(o.x); o.y = Math.round(o.y); o.w = Math.round(o.w); o.h = Math.round(o.h); o.parent = imageUnder(markPts(o)); changed(); }
   }
   if (d.kind === 'newframe') {
     if (d.f.w < 20 || d.f.h < 20) { board.items = board.items.filter(i => i !== d.f); sel.clear(); undoStack.pop(); redoStack.push(...d.redo0); }   // za mała ramka: jakby jej nie było
@@ -1028,7 +1195,7 @@ main.addEventListener('pointerup', endDrag);
 main.addEventListener('scroll', () => { if (main.scrollLeft || main.scrollTop) { main.scrollLeft = 0; main.scrollTop = 0; } });
 main.addEventListener('pointercancel', endDrag);
 main.addEventListener('dblclick', e => {
-  if (tool === 'pen') return;   // z mazakiem i gumką dwuklik nic nie dodaje
+  if (tool === 'pen' || tool === 'shape') return;   // z mazakiem, gumką i kształtami dwuklik nic nie dodaje
   // przechwycony wskaźnik (setPointerCapture przy wciśnięciu) kieruje dwuklik na płótno zamiast na element pod kursorem — szukamy go sami
   const tg = e.target === main ? document.elementFromPoint(e.clientX, e.clientY) || main : e.target;
   if (!main.contains(tg)) return;
@@ -1099,7 +1266,10 @@ function reorder(d) {
 function removeSel() {
   if (!sel.size) return;
   snapshot();
-  board.items = board.items.filter(i => !sel.has(i.id) && !(i.type === 'drawing' && sel.has(i.parent))); sel.clear(); drawAll(); changed();
+  const gone = new Set(board.items.filter(i => sel.has(i.id) || (isMark(i) && sel.has(i.parent))).map(i => i.id));
+  board.items = board.items.filter(i => !gone.has(i.id));
+  detachGone(gone);
+  sel.clear(); drawAll(); changed();
 }
 
 /* ---------- przeciąganie i schowek ---------- */
@@ -1147,9 +1317,9 @@ const eol = t => (t || '').replace(/\r\n/g, '\n');
 const isOurClip = t => !!clip && eol(t) === eol(clip.text);   // schowek Windows potrafi zamienić \n na \r\n
 function copySel() {
   if (!sel.size) return null;
-  const items = [...movingSet()].map(byId).filter(Boolean).map(o => JSON.parse(JSON.stringify(o)));
+  const items = [...withArrows(movingSet())].map(byId).filter(Boolean).map(o => JSON.parse(JSON.stringify(o)));
   const notes = items.filter(i => i.type === 'note' && i.text).map(i => i.text);
-  const n = items.filter(i => i.type !== 'drawing').length;
+  const n = items.filter(i => !isSoft(i)).length;
   clip = { board: board.name, items, text: notes.length ? notes.join('\n\n') : 'Blat: ' + n + ' ' + plural(n, 'element', 'elementy', 'elementów') };
   return clip.text;
 }
@@ -1163,19 +1333,20 @@ async function pasteClip(at, offset) {
   lastPaste = { missing };
   if (missing) tip(_t('Nie znalazłem plików części obrazów — blat źródłowy usunięto albo przeniesiono'));
   snapshot();
-  const map = new Map(items.map(o => [o.id, uid()])), b = bbox(items.filter(o => o.type !== 'drawing').length ? items.filter(o => o.type !== 'drawing') : items);
+  const map = new Map(items.map(o => [o.id, uid()])), b = bbox(items.filter(o => !isSoft(o)).length ? items.filter(o => !isSoft(o)) : items);
   const dx = offset ? offset : at.x - (b.x + b.w / 2), dy = offset ? offset : at.y - (b.y + b.h / 2);
   let top = Math.max(0, ...board.items.map(i => i.z || 0));
   for (const o of items.sort((a, c) => (a.z || 0) - (c.z || 0))) {
-    o.id = map.get(o.id); o.x = Math.round(o.x + dx); o.y = Math.round(o.y + dy); if (o.type !== 'frame') o.z = ++top;
-    if (o.type === 'drawing') o.parent = map.get(o.parent) || null;
+    o.id = map.get(o.id); if (o.type === 'arrow') shiftItem(o, dx, dy); else { o.x = Math.round(o.x + dx); o.y = Math.round(o.y + dy); } if (o.type !== 'frame') o.z = ++top;
+    if (isMark(o)) o.parent = map.get(o.parent) || null;
+    if (o.type === 'arrow') for (const E of ['a', 'b']) if (o[E]) o[E] = map.has(o[E].id) ? { id: map.get(o[E].id) } : null;   // koniec przy elemencie spoza kopii zostaje wolny
     board.items.push(o);
   }
-  reparent(new Set(items.filter(o => o.type === 'drawing' && !o.parent).map(o => o.id)));
+  reparent(new Set(items.filter(o => isMark(o) && !o.parent).map(o => o.id)));
   sel = new Set(items.map(o => o.id)); drawAll(); changed(); return true;
 }
 const pastePoint = () => lastPointer && document.elementFromPoint(lastPointer.x, lastPointer.y)?.closest('main') ? toWorld(lastPointer.x, lastPointer.y) : centerWorld();
-function cutSel() { const t = copySel(); if (t == null) return null; sel = movingSet(); removeSel(); return t; }   // ramka razem z zawartością
+function cutSel() { const t = copySel(); if (t == null) return null; sel = withArrows(movingSet()); removeSel(); return t; }   // ramka razem z zawartością
 function duplicateSel() { if (!sel.size) return; const keep = clip; copySel(); pasteClip(null, Math.round(24 / board.view.z)); clip = keep || clip; }
 // Do innych programów (Photoshop, Chrome, Word) trafia sam obraz w pełnej rozdzielczości, bez tekstu — inaczej Word czy
 // Notatki wkleiłyby tekst-znacznik. Zapis odkładamy do chwili, gdy okno Blatu traci fokus (przejście do innego programu),
@@ -1248,6 +1419,7 @@ function toolInd() {
   ind.style.transform = 'translateX(' + on.offsetLeft + 'px)'; ind.style.opacity = on.offsetParent ? '' : '0';
 }
 function setTool(t) {
+  if (t === 'shape' && tool !== 'shape') tip(_t('Kształty: przeciągnij · końce strzałek łapią środki boków · Shift prosto albo kwadrat · Esc kończy').replace('Shift', SHIFT));
   if (t === 'pen' && tool !== 'pen') tip(_t('Mazak: rysuj po obrazach · Shift prosta kreska · Esc kończy').replace('Shift', SHIFT));
   tool = t; if (t !== 'pen') gum = false;
   for (const b of document.querySelectorAll('#tools .ib')) b.classList.toggle('on', b.dataset.tool === t);
@@ -1288,6 +1460,7 @@ addEventListener('keydown', e => {
   else if (k === 't') setTool('note');
   else if (k === 'f') setTool('frame');
   else if (k === 'm') { setTool('pen'); setGum(false); }
+  else if (k === 'k') setTool('shape');
   else if (k === 'e') setGum(true);
   else if (k === 'a') arrange();
   else if (k === 'p') toggleTop();
@@ -1298,7 +1471,7 @@ addEventListener('keydown', e => {
   else if (k.startsWith('arrow') && sel.size) {
     e.preventDefault(); snapshot();
     const s = e.shiftKey ? 50 : 5, dx = k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, dy = k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0;
-    const ms = movingSet(); for (const id of ms) { const o = byId(id); o.x += dx; o.y += dy; drawItem(o); } reparent(ms); frameCounts(); changed();
+    const ms = movingSet(); for (const id of ms) { const o = byId(id); shiftItem(o, dx, dy); drawItem(o); } reparent(ms); frameCounts(); changed();
   }
 });
 addEventListener('keyup', e => { if (e.key === ' ') { spaceDown = false; main.classList.remove('space'); } });
@@ -1409,7 +1582,7 @@ function renderKeys() {
   $('#keys').innerHTML = '<div class="kc"><div class="kh"><b>' + _t('Skróty klawiszowe') + '</b><span>' + _t('? otwiera tę ściągę · Esc zamyka') + '</span></div>'
     + row(0, [K('1', _t('100%')), K('0', _t('całość'))])
     + row(20, [K('E', _t('gumka')), K('T', _t('notatka')), K('P', _t('zawsze na wierzchu'))])
-    + row(34, [K('A', _t('ułóż zaznaczone')), K('F', _t('ramka'))])
+    + row(34, [K('A', _t('ułóż zaznaczone')), K('F', _t('ramka')), K('K', _t('kształty') + '<em>' + SHIFT + ' ' + _t('prosto, kwadrat') + '</em>')])
     + row(54, [K('Z', _t('dopasuj zaznaczone')), K('V', _t('zaznaczanie') + '<em>Esc ' + _t('odznacz') + '</em>'), K('M', _t('mazak') + '<em>' + SHIFT + ' ' + _t('prosta kreska') + '</em>')])
     + row(0, [K('Tab', _t('ukryj interfejs'), 'w'), K(_t('spacja'), _t('przytrzymaj i przeciągnij: przesuwanie płótna'), 'sp')])
     + '<div class="km">' + L.map(([k, t]) => '<div><kbd>' + k + '</kbd>' + t + '</div>').join('') + '</div></div>';
@@ -1535,7 +1708,7 @@ function initUi() {
   bnameEl().ondblclick = renameStart; bnameEl().title = _t('Dwuklik zmienia nazwę');
   $('#where').onclick = () => api.boardReveal();
   wheelTexts();
-  const tools = [['select', IC.select, 'Zaznaczanie', 'V'], ['note', IC.note, 'Notatka', 'T'], ['frame', IC.frame, 'Ramka', 'F'], ['pen', IC.pen, 'Mazak', 'M']];
+  const tools = [['select', IC.select, 'Zaznaczanie', 'V'], ['note', IC.note, 'Notatka', 'T'], ['frame', IC.frame, 'Ramka', 'F'], ['pen', IC.pen, 'Mazak', 'M'], ['shape', IC.shape, 'Kształty', 'K']];
   $('#tools').innerHTML = '<div class="ind"></div>' + tools.map(([t, ic, n, k]) => '<button class="ib" data-tool="' + t + '" title="' + _t(n) + ' (' + k + ')">' + ic + '</button>').join('');
   for (const b of document.querySelectorAll('#tools .ib')) b.onclick = () => setTool(b.dataset.tool);
   // pastylka w trybie bez nawigacji: pojawia się przy ruchu myszy, znika po dwóch sekundach
@@ -1593,9 +1766,20 @@ window.blatTest = {
   pen: o => { if (o) setPen(o); return { ...penSt }; },
   copy: () => copySel(), cut: () => cutSel(), paste: () => pasteClip(centerWorld()), duplicate: () => duplicateSel(),
   eraseAt: (x, y) => eraseAt(x, y),
+  shapeOpts: o => { if (o) { Object.assign(shapeSt, o); renderPenOpts(); } return { ...shapeSt }; },
+  // przeciągnięcie jak myszą: wciśnięcie, kilka ruchów, puszczenie; p, q we współrzędnych blatu
+  drag(p, q, o = {}) {
+    const S = ([x, y]) => { const r = main.getBoundingClientRect(), v = board.view; return [r.left + v.x + x * v.z, r.top + v.y + y * v.z]; };
+    const [ax, ay] = S(p), [bx, by] = S(q), opt = (x, y, b) => ({ bubbles: true, button: 0, buttons: b, clientX: x, clientY: y, pointerId: 1, shiftKey: !!o.shift, altKey: !!o.alt });
+    const tg = o.target || document.elementFromPoint(ax, ay); (tg && main.contains(tg) ? tg : main).dispatchEvent(new PointerEvent('pointerdown', opt(ax, ay, 1)));
+    for (let i = 1; i <= 4; i++) main.dispatchEvent(new PointerEvent('pointermove', opt(ax + (bx - ax) * i / 4, ay + (by - ay) * i / 4, 1)));
+    main.dispatchEvent(new PointerEvent('pointerup', opt(bx, by, 0)));
+  },
+  // przeciągnięcie końca zaznaczonej strzałki (end: 'a' albo 'b') w punkt q
+  dragEnd(id, end, q) { const o = byId(id), h = els.get(id) && els.get(id).querySelector('.ae[data-e="' + end + '"]'); if (!h) return false; this.drag(end === 'a' ? [o.x1, o.y1] : [o.x2, o.y2], q, { target: h }); return true; },
   select: ids => { sel = new Set(ids); drawAll(); },
   selectAll: () => { sel = new Set(board.items.map(i => i.id)); drawAll(); },
-  move: (dx, dy) => { snapshot(); const ms = movingSet(); for (const o of [...ms].map(byId)) { o.x += dx; o.y += dy; } reparent(ms); drawAll(); changed(); },
+  move: (dx, dy) => { snapshot(); const ms = movingSet(); for (const o of [...ms].map(byId)) shiftItem(o, dx, dy); reparent(ms); drawAll(); changed(); },
   frame: name => { frameAround(selItems()); const f = selItems()[0]; const inp = f && els.get(f.id).querySelector('input'); if (inp) { if (name) inp.value = name; inp.blur(); } return f && f.id; },
   bare: v => { toggleBare(v); return isBare(); },
   align: how => alignSel(how),
@@ -2148,6 +2332,73 @@ window.blatTest = {
         sel = new Set([dn.id]); removeSel(); }
       setTool('note'); main.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); main.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
       const n2 = board.items[board.items.length - 1], e2 = els.get(n2.id); e2.dispatchEvent(new FocusEvent('blur')); ok(board.items.length === n0, 'pusta notatka znika po wyjściu z edycji'); setTool('select'); }
+    // strzałki i kształty (prośba Michała 11.12.2026): końce linii i strzałek przyczepiają się do środków boków,
+    // a przy ruchu elementów przechodzą na boki, które dają najkrótszą drogę
+    { sel.clear(); setTool('select'); let [A, B] = (await this.addTest(2, 800, 600)).map(byId);   // osobno, z dala od elementów z wcześniejszych sprawdzianów
+      Object.assign(A, { x: 20000, y: 20000, w: 400, h: 300 }); Object.assign(B, { x: 20800, y: 20100, w: 400, h: 300 }); drawAll(); fit([A, B]);
+      const last = () => board.items[board.items.length - 1], n0 = board.items.length, near = (a, b) => Math.abs(a - b) < 0.6;
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'k' })); ok(tool === 'shape', 'K wybiera narzędzie kształtów');
+      ok($('#penopts').classList.contains('on') && $('#penopts').querySelectorAll('.kd').length === 4 && !$('#penopts').querySelector('.gm'), 'kształty mają do wyboru strzałkę, linię, prostokąt i elipsę (bez gumki)');
+      ok(![...$('#penopts').querySelectorAll('.k')].some(b => PENS[+b.dataset.k][2]), 'kształty nie mają zakreślacza');
+      this.shapeOpts({ k: 0, c: 3, w: 1 });
+      this.drag([A.x + 200, A.y + 150], [B.x + 200, B.y + 150]); const ar = last();
+      ok(board.items.length === n0 + 1 && ar.type === 'arrow' && ar.head !== false && ar.c === PENS[3][0], 'przeciągnięcie tworzy strzałkę w wybranym kolorze');
+      ok(ar.a && ar.a.id === A.id && ar.b && ar.b.id === B.id, 'końce strzałki przyczepiają się do obrazów pod kursorem');
+      ok(near(ar.x1, A.x + A.w) && near(ar.y1, A.y + A.h / 2) && near(ar.x2, B.x) && near(ar.y2, B.y + B.h / 2), 'strzałka łączy środki boków zwróconych do siebie');
+      const ael = els.get(ar.id); ok(ael && getComputedStyle(ael).pointerEvents === 'none' && ael.querySelector('.hit'), 'obszar strzałki nie zasłania obrazów, chwyta się samą kreskę');
+      sel = new Set([B.id]); this.move(-800, 500);
+      ok(near(ar.x1, A.x + A.w / 2) && near(ar.y1, A.y + A.h) && near(ar.x2, B.x + B.w / 2) && near(ar.y2, B.y), 'po przesunięciu obrazu strzałka przechodzi na najbliższe boki');
+      this.undo(); ok(near(byId(ar.id).x2, byId(B.id).x), 'cofnięcie przesunięcia wraca strzałkę');
+      this.resize(A.id, 200); ok(near(byId(ar.id).x1, A.x + 200) && near(byId(ar.id).y1, A.y + 75), 'strzałka idzie za zmianą rozmiaru obrazu'); this.undo();
+      A = byId(A.id); B = byId(B.id);   // cofnięcie podmienia elementy na kopie z zapisu
+      // wolny koniec zostaje tam, gdzie go puszczono; Shift prostuje do poziomu, pionu albo 45°
+      this.drag([A.x + 100, A.y - 300], [A.x + 500, A.y - 290], { shift: true }); const fr = last();
+      ok(fr.type === 'arrow' && !fr.a && !fr.b && near(fr.x1, A.x + 100) && near(fr.y1, A.y - 300) && near(fr.y2, fr.y1), 'wolna strzałka stoi tam, gdzie ją narysowano, Shift prostuje ją do poziomu');
+      { const ax = A.x; sel = new Set([A.id]); this.move(30, 0); ok(A.x === ax + 30 && near(fr.x1, ax + 100) && near(fr.y1, A.y - 300), 'wolna strzałka nie jedzie z obrazem obok'); } this.undo(); A = byId(A.id); B = byId(B.id);
+      this.shapeOpts({ k: 1 }); this.drag([A.x + 200, A.y + 150], [A.x + 200, A.y - 200]); const ln = last();
+      ok(ln.type === 'arrow' && ln.head === false && ln.a && ln.a.id === A.id && !ln.b && near(ln.y1, A.y), 'linia bez grotu, przyczepiona do górnego boku');
+      // prostokąt i elipsa: same kontury; narysowane na obrazie jadą z nim jak kreski mazaka
+      this.shapeOpts({ k: 2 }); this.drag([A.x + 40, A.y + 40], [A.x + 160, A.y + 120]); const rc = last();
+      ok(rc.type === 'shape' && rc.kind === 'rect' && near(rc.w, 120) && near(rc.h, 80) && rc.parent === A.id, 'prostokąt na obrazie przyczepia się do obrazu');
+      ok(els.get(rc.id) && els.get(rc.id).querySelector('rect.ln') && getComputedStyle(els.get(rc.id).querySelector('rect.ln')).fill === 'none', 'prostokąt to sam kontur');
+      this.shapeOpts({ k: 3 }); this.drag([A.x + 600, A.y - 250], [A.x + 700, A.y - 220], { shift: true }); const el = last();
+      ok(el.type === 'shape' && el.kind === 'ellipse' && near(el.w, el.h) && !el.parent, 'elipsa z Shift jest kołem, poza obrazem nie ma rodzica');
+      const rx = rc.x; sel = new Set([A.id]); this.move(50, 0); ok(near(byId(rc.id).x, rx + 50), 'prostokąt jedzie razem ze swoim obrazem'); this.undo();
+      const nk = board.items.length; this.drag([A.x + 600, A.y - 100], [A.x + 601, A.y - 100]); ok(board.items.length === nk, 'samo kliknięcie narzędziem nic nie dodaje');
+      this.undo(); ok(!byId(el.id) && byId(rc.id), 'cofnięcie usuwa ostatni kształt');
+      // zaznaczona strzałka: końce do przepięcia, kolor i grubość z paska
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); ok(tool === 'select', 'Esc kończy rysowanie kształtów');
+      // po przeglądzie (11.12): ⌥ / Alt na obrazie zaczyna strzałkę bez przyczepiania; wolna strzałka w ramce jedzie z ramką przy wyrównywaniu
+      { const n1 = board.items.length; setTool('shape'); this.shapeOpts({ k: 1 }); this.drag([A.x + 20, A.y + 250], [A.x + 120, A.y + 250], { alt: true }); const fa = last();
+        ok(board.items.length === n1 + 1 && fa.type === 'arrow' && !fa.a && !fa.b, 'z ⌥ / Alt linia nie przyczepia się do obrazu');
+        setTool('select'); sel = new Set([A.id]); const fid = this.frame('R'); sel = new Set([fid, B.id]); const x0 = fa.x1, fx0 = byId(fid).x;
+        this.align('right'); ok(byId(fid).x !== fx0 && near(fa.x1, x0 + byId(fid).x - fx0), 'wolna linia w ramce jedzie z ramką przy wyrównywaniu');
+        this.undo(); this.undo(); this.undo(); A = byId(A.id); B = byId(B.id); setTool('shape'); }
+      // przy przejeździe wyrównywanych obrazów strzałka znika na chwilę, zamiast wisieć w powietrzu
+      { setTool('select'); sel = new Set([A.id, B.id]); this.align('top'); ok(+getComputedStyle(els.get(ar.id)).opacity < .1, 'przyczepiona strzałka chowa się na czas przejazdu obrazów'); this.undo(); A = byId(A.id); B = byId(B.id); }
+      // notatka opróżniona z tekstu znika — strzałka do niej odczepia się jak przy usunięciu
+      { const nn = addNote({ x: A.x, y: A.y + 1200 }, 'cel'); setTool('shape'); this.shapeOpts({ k: 0 }); this.drag([nn.x + 40, nn.y + 30], [nn.x + 400, nn.y + 30]); const na = last();
+        ok(na.a && na.a.id === nn.id, 'strzałka przyczepia się do notatki'); editNote(nn); els.get(nn.id).textContent = ''; els.get(nn.id).dispatchEvent(new FocusEvent('blur'));
+        ok(!byId(nn.id) && byId(na.id) && !byId(na.id).a, 'po zniknięciu pustej notatki strzałka zostaje z wolnym końcem'); setTool('select'); }
+      this.select([ar.id]); ok(els.get(ar.id).querySelectorAll('.ae').length === 2 && !els.get(ar.id).querySelector('.hd'), 'zaznaczona strzałka ma dwa uchwyty na końcach');
+      ok($('#penopts').classList.contains('on') && !$('#penopts .gm'), 'przy zaznaczonej strzałce widać kolory i grubości');
+      this.pen({ c: 0 }); ok(byId(ar.id).c === PENS[0][0], 'zmiana koloru zaznaczonej strzałki');
+      this.dragEnd(ar.id, 'b', [B.x + B.w + 300, B.y - 200]); ok(!byId(ar.id).b && near(byId(ar.id).x2, B.x + B.w + 300), 'koniec przeciągnięty na puste miejsce odczepia się');
+      this.undo(); ok(byId(ar.id).b && byId(ar.id).b.id === B.id, 'cofnięcie przepięcia');
+      // usunięcie obrazu: strzałka zostaje, jej koniec staje w miejscu, w którym był
+      { const x2 = byId(ar.id).x2; sel = new Set([B.id]); removeSel(); const a2 = byId(ar.id);
+        ok(a2 && !a2.b && near(a2.x2, x2), 'po usunięciu obrazu strzałka zostaje z wolnym końcem'); this.undo(); ok(byId(ar.id).b && byId(ar.id).b.id === B.id, 'cofnięcie usunięcia przyczepia strzałkę z powrotem'); }
+      // kopia dwóch obrazów zabiera łączącą je strzałkę, przyczepioną do kopii
+      { sel = new Set([A.id, B.id]); this.duplicate(); const cp = board.items.filter(i => i.type === 'arrow' && sel.has(i.id) && i.b);
+        ok(cp.length === 1 && cp[0].a && sel.has(cp[0].a.id) && cp[0].b && sel.has(cp[0].b.id), 'powielenie obrazów powiela łączącą je strzałkę'); this.undo(); }
+      // czarna strzałka na ciemnym płótnie prawie znikała: w ciemnym motywie rysuje się jasno, w pliku zostaje czarna
+      { const de = document.documentElement, th = de.dataset.theme, a = byId(ar.id); a.c = PENS[1][0]; drawItem(a); de.dataset.theme = 'dark';
+        ok(getComputedStyle(els.get(a.id).querySelector('.ln')).stroke !== 'rgb(26, 26, 25)' && a.c === PENS[1][0], 'czarna strzałka w ciemnym motywie jest jasna'); de.dataset.theme = th; }
+      await this.save(); const back = await api.boardLoad(board.name), ba = back && back.items.find(i => i.id === ar.id);
+      ok(ba && ba.type === 'arrow' && ba.a && ba.a.id === A.id && back.items.some(i => i.id === rc.id && i.type === 'shape'), 'strzałki i kształty zapisują się i wczytują');
+      setTool('shape'); const nd = board.items.length, r = main.getBoundingClientRect();
+      main.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: r.left + 20, clientY: r.bottom - 20 })); ok(board.items.length === nd, 'dwuklik z narzędziem kształtów nie dodaje notatki'); setTool('select');
+      sel = new Set([A.id, B.id, ...board.items.filter(i => i.type === 'arrow' || i.type === 'shape').map(i => i.id)]); removeSel(); }
     this.keys(true); ok(keysOpen() && $('#keys .kc') && $('#keys .kc').getBoundingClientRect().width < innerWidth, 'ściąga skrótów otwiera się i mieści w oknie');
     this.keys(false); ok(!keysOpen(), 'ściąga skrótów się zamyka');
     await api.boardTrash(name); await refreshBoards();

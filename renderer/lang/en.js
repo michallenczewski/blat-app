@@ -25,6 +25,8 @@ window.BLAT_EN = {
   'zaznaczanie': 'select', 'odznacz': 'deselect', 'ukryj interfejs': 'hide interface', 'przytrzymaj i przeciągnij: przesuwanie płótna': 'hold and drag: pan the canvas',
   'Kółko myszy przybliża': 'Mouse wheel zooms', 'Kółko myszy przesuwa': 'Mouse wheel pans', 'Ustawienia': 'Settings', 'wciśnięte kółko': 'wheel button',
   'Przypięty na wierzchu': 'Pinned on top',
+  'Kształty': 'Shapes', 'kształty': 'shapes', 'prosto, kwadrat': 'straight, square', 'Strzałka': 'Arrow', 'Linia': 'Line', 'Prostokąt': 'Rectangle', 'Elipsa': 'Ellipse',
+  'Kształty: przeciągnij · końce strzałek łapią środki boków · Shift prosto albo kwadrat · Esc kończy': 'Shapes: drag · arrow ends snap to side middles · Shift for straight or square · Esc to finish',
   'Mazak': 'Marker', 'mazak': 'marker', 'prosta kreska': 'straight line', 'Mazak: rysuj po obrazach · Shift prosta kreska · Esc kończy': 'Marker: draw on images · Shift for a straight line · Esc to finish',
   'Gumka': 'Eraser', 'gumka': 'eraser', 'Czerwony': 'Red', 'Czarny': 'Black', 'Niebieski': 'Blue', 'Zielony': 'Green', 'Zakreślacz': 'Highlighter', 'Cienki': 'Thin', 'Średni': 'Medium', 'Gruby': 'Thick',
   'Gumka: przeciągnij po kreskach · M wraca do mazaka': 'Eraser: drag over strokes · M returns to the marker',
