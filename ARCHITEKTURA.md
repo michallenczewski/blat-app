@@ -35,6 +35,10 @@ Strzałka trzyma końce w układzie blatu (`x1, y1, x2, y2`), a `x, y, w, h` to 
 
 Kształt to sam kontur w swoim prostokącie, grubość `sw` w jednostkach blatu (rośnie przy skalowaniu razem z obrazem). Narysowany na obrazie dostaje `parent` jak kreska mazaka i jedzie z nim (`isMark`: kreska albo kształt). Kreski, kształty i strzałki (`isSoft`) nie biorą udziału w wyrównywaniu, przyciąganiu ani liczeniu elementów ramki. Obszar strzałki i kształtu ma `pointer-events:none`, klika się tylko ślad `.hit`. W ciemnym motywie czarna strzałka i czarny kształt poza obrazem rysują się jasno (w pliku zostają czarne). Uwaga: Blat starszy niż 0.5 nie zna `arrow` i `shape` — pokaże w ich miejscu puste prostokąty.
 
+## Tło płótna
+
+Kropki, kratka albo gładkie tło — do wyboru w ustawieniach, zapamiętane w `localStorage` (`blatBg`, domyślnie kropki; prośba Michała 11.12.2026). Wzór to `background-image` samego `main` (gradient, bez obrazków), a `bgView` przy każdej zmianie widoku ustawia jego rozmiar (20 px blatu × przybliżenie, przy oddaleniu co 100, 500…, żeby nie był gęstszy niż 12 px na ekranie) i położenie (`view.x, view.y`), więc wzór jedzie i skaluje się razem z płótnem. Kolory `--dot` i `--gridl` są osobne dla jasnego i ciemnego motywu.
+
 ## Ikona
 
 Źródło to `projekt/logo/blat.svg` (wypchnięta kratka na #FF6B1A, wspólna rodzina z Gapą i Modo). `build/icon.png` (1024 px, kwadrat 824 px według siatki Apple), `build/icon-win.png` (1024 px, bez marginesu, tak jak w Gapie — inaczej w menu Start ikona wychodzi mniejsza od ikon Gapy i Modo) i `renderer/favicon.png` (64 px) renderujemy z niego przez `rsvg-convert`.

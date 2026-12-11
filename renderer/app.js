@@ -384,6 +384,7 @@ function frameCounts() { for (const f of board.items) if (f.type === 'frame') dr
 function applyView() {
   const v = board.view; viewRect = null;
   world.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.z + ')';
+  if (bgMode !== 'none') bgView();
   $('#zoomPct').textContent = Math.round(v.z * 100) + '%';
   clearTimeout(applyView.t); abarMove = true; $('#abar').classList.remove('on');   // pasek wyrównywania wraca, gdy widok stanie
   applyView.t = setTimeout(() => { abarMove = false; for (const it of board.items) if (it.type === 'image' || isSoft(it) || sel.has(it.id)) drawItem(it); updateGbox(); }, 160);   // podmiana miniatura/pełny obraz po zakończeniu przybliżania
@@ -1220,6 +1221,16 @@ function wheelKind(e, pure) {
   const now = performance.now(); if (now - wheelKind.t < 220) k = wheelKind.k; wheelKind.t = now; wheelKind.k = k; return k;
 }
 wheelKind.t = -1e9; wheelKind.k = 'pad';   // -1e9: pierwszy ruch kółka zaraz po starcie też rozpoznany na nowo
+// tło płótna: kropki, kratka albo gładkie (ustawienia); wzór co 20 px blatu, przy oddaleniu co 100, 500… żeby nie gęstniał
+let bgMode = 'dots'; try { const b = localStorage.getItem('blatBg'); if (b === 'grid' || b === 'none') bgMode = b; } catch (e) {}
+function setBg(m) { bgMode = m; try { localStorage.setItem('blatBg', m); } catch (e) {} applyBg(); }
+function applyBg() { main.classList.toggle('bg-dots', bgMode === 'dots'); main.classList.toggle('bg-grid', bgMode === 'grid'); if (board) bgView(); }
+function bgView() {
+  if (bgMode === 'none') { main.style.backgroundSize = main.style.backgroundPosition = ''; return; }
+  const v = board.view; let s = 20 * v.z; while (s < 12) s *= 5;
+  const o = bgMode === 'dots' ? s / 2 : 0;   // kropka stoi w środku kafelka, więc przesuwamy o pół
+  main.style.backgroundSize = s + 'px ' + s + 'px'; main.style.backgroundPosition = (v.x - o) + 'px ' + (v.y - o) + 'px';
+}
 let wheelMode = 'zoom'; try { if (localStorage.getItem('blatWheel') === 'pan') wheelMode = 'pan'; } catch (e) {}
 function setWheelMode(m) { wheelMode = m; try { localStorage.setItem('blatWheel', m); } catch (e) {} wheelTexts(); tip(m === 'zoom' ? _t('Kółko myszy przybliża') : _t('Kółko myszy przesuwa')); }
 main.addEventListener('wheel', e => {
@@ -1608,6 +1619,10 @@ function showSettings() {
     [_t('Ciemny motyw'), () => setThemeMode('dark'), tm === 'dark' ? '✓' : ''],
     [_t('Motyw jak w systemie'), () => setThemeMode('system'), tm === 'system' ? '✓' : ''],
     '-',
+    [_t('Tło: kropki'), () => setBg('dots'), bgMode === 'dots' ? '✓' : ''],
+    [_t('Tło: kratka'), () => setBg('grid'), bgMode === 'grid' ? '✓' : ''],
+    [_t('Tło gładkie'), () => setBg('none'), bgMode === 'none' ? '✓' : ''],
+    '-',
     [_t('Skróty klawiszowe'), () => toggleKeys(true), '?'],
     '-',
     [_t('Ukryj interfejs'), () => toggleBare(true), 'Tab'],   // w trybie bez nawigacji przycisku ustawień nie widać, więc tylko „ukryj”
@@ -1718,7 +1733,7 @@ function initUi() {
   main.addEventListener('pointermove', e => { if (!gum) return; const g = $('#gumCur'), r = main.getBoundingClientRect(); g.style.left = (e.clientX - r.left) + 'px'; g.style.top = (e.clientY - r.top) + 'px'; }, { passive: true });
   addEventListener('mousemove', () => { document.body.classList.add('moving'); syncButtons(); clearTimeout(idleT); idleT = setTimeout(() => { document.body.classList.remove('moving'); syncButtons(); }, 2000); }, { passive: true });
   if (api.onFullscreen) api.onFullscreen(onFullscreen); else document.addEventListener('fullscreenchange', () => onFullscreen(!!document.fullscreenElement));
-  setTool('select'); emptyTexts(); applyTheme(); pillTips();
+  setTool('select'); emptyTexts(); applyTheme(); applyBg(); pillTips();
   // zamykanie okna (także przed instalacją aktualizacji): proces główny czeka, aż zapiszemy ostatnie zmiany i widok
   // najpierw kończymy edycję (tekst notatki i nazwy trafia do danych dopiero przy opuszczeniu pola);
   // zwraca false, gdy zapis się nie udał — wtedy okno zostaje otwarte, a drugie zamknięcie zamyka już bez zapisu
@@ -1798,6 +1813,7 @@ window.blatTest = {
   rename: to => renameBoard(to),
   trash: n => trashBoard(n || board.name),
   keys: v => { toggleKeys(v); return keysOpen(); },
+  bg: m => { if (m) setBg(m); return bgMode; },
   wheelMode: m => { if (m) setWheelMode(m); return wheelMode; },
   arrange, fit: () => fit(), zoom: f => zoomAt(f), undo: () => undo(false), redo: () => undo(true), remove: removeSel,
   save: () => { dirty = true; return saveNow(); }, open: openBoard, newBoard: async name => { await saveNow(); setBoard(await api.boardNew(name || 'Test')); return board.name; },
@@ -2399,6 +2415,20 @@ window.blatTest = {
       setTool('shape'); const nd = board.items.length, r = main.getBoundingClientRect();
       main.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: r.left + 20, clientY: r.bottom - 20 })); ok(board.items.length === nd, 'dwuklik z narzędziem kształtów nie dodaje notatki'); setTool('select');
       sel = new Set([A.id, B.id, ...board.items.filter(i => i.type === 'arrow' || i.type === 'shape').map(i => i.id)]); removeSel(); }
+    // tło płótna do wyboru w ustawieniach: kropki, kratka albo gładkie (prośba Michała 11.12.2026); wzór jedzie i skaluje się z widokiem
+    { const was = typeof bgMode === 'string' ? bgMode : 'none', bi = () => getComputedStyle(main).backgroundImage;
+      showSettings(); const rows = [...$('#menu').querySelectorAll('button')].map(x => x.firstChild.textContent); hideMenu();
+      ok([_t('Tło: kropki'), _t('Tło: kratka'), _t('Tło gładkie')].every(t => rows.includes(t)), 'w ustawieniach są trzy rodzaje tła');
+      this.bg('dots'); ok(bi().includes('radial-gradient'), 'tło w kropki');
+      this.bg('grid'); ok(bi().includes('linear-gradient'), 'tło w kratkę');
+      { const v = { ...board.view }; board.view.z = 1; board.view.x = 7; applyView(); const s1 = parseFloat(main.style.backgroundSize), p1 = main.style.backgroundPosition;
+        board.view.z = 2; board.view.x = 31; applyView(); const s2 = parseFloat(main.style.backgroundSize);
+        ok(Math.abs(s2 - 2 * s1) < .5 && main.style.backgroundPosition !== p1, 'wzór tła skaluje się i przesuwa razem z płótnem');
+        board.view.z = 0.05; applyView(); ok(parseFloat(main.style.backgroundSize) >= 12, 'przy dużym oddaleniu wzór nie robi się gęsty');
+        board.view = v; applyView(); }
+      for (const t of ['light', 'dark']) { const de = document.documentElement, th = de.dataset.theme; de.dataset.theme = t;
+        ok(getComputedStyle(main).getPropertyValue('--gridl').trim() !== getComputedStyle(main).backgroundColor, 'kratka widoczna w motywie ' + (t === 'dark' ? 'ciemnym' : 'jasnym')); de.dataset.theme = th; }
+      this.bg('none'); ok(bi() === 'none', 'tło gładkie'); this.bg(was); }
     this.keys(true); ok(keysOpen() && $('#keys .kc') && $('#keys .kc').getBoundingClientRect().width < innerWidth, 'ściąga skrótów otwiera się i mieści w oknie');
     this.keys(false); ok(!keysOpen(), 'ściąga skrótów się zamyka');
     await api.boardTrash(name); await refreshBoards();
