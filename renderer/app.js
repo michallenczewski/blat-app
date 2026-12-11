@@ -2415,6 +2415,9 @@ window.blatTest = {
       setTool('shape'); const nd = board.items.length, r = main.getBoundingClientRect();
       main.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: r.left + 20, clientY: r.bottom - 20 })); ok(board.items.length === nd, 'dwuklik z narzędziem kształtów nie dodaje notatki'); setTool('select');
       sel = new Set([A.id, B.id, ...board.items.filter(i => i.type === 'arrow' || i.type === 'shape').map(i => i.id)]); removeSel(); }
+    // obrazy mają ostre narożniki: zaokrąglenie skalowało się z przybliżeniem i zjadało krawędź obrazu (prośba Michała 11.12.2026)
+    { const im = board.items.find(i => i.type === 'image'), el = im && els.get(im.id);
+      ok(el && getComputedStyle(el).borderRadius === '0px' && getComputedStyle(el.firstChild).borderRadius === '0px', 'obraz ma ostre narożniki'); }
     // tło płótna do wyboru w ustawieniach: kropki, kratka albo gładkie (prośba Michała 11.12.2026); wzór jedzie i skaluje się z widokiem
     { const was = typeof bgMode === 'string' ? bgMode : 'none', bi = () => getComputedStyle(main).backgroundImage;
       showSettings(); const rows = [...$('#menu').querySelectorAll('button')].map(x => x.firstChild.textContent); hideMenu();
