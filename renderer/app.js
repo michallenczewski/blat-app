@@ -298,7 +298,7 @@ function drawItem(it) {
   let el = els.get(it.id);
   if (!el) {
     el = document.createElement('div'); el.className = 'it ' + it.type; el.dataset.id = it.id;
-    if (it.type === 'image') { const im = document.createElement('img'); im.decoding = 'async'; im.draggable = false; el.appendChild(im); }
+    if (it.type === 'image') { const im = document.createElement('img'); im.decoding = 'async'; im.draggable = false; im.addEventListener('error', () => { if (!im.dataset.err) im.dataset.err = 1; }); im.addEventListener('load', () => { delete im.dataset.err; }); el.appendChild(im); }
     if (it.type === 'frame') el.innerHTML = '<div class="fl"><b></b><span></span></div>';
     if (it.type === 'note') el.dataset.ph = _t('Pisz…');
     if (it.type === 'drawing') el.innerHTML = '<svg preserveAspectRatio="none" fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="hit"/><path class="ln"/></svg>';
@@ -345,7 +345,12 @@ function drawItem(it) {
     const n = board.items.filter(o => o.type !== 'frame' && !isSoft(o) && inside(o, it)).length;
     el.querySelector('span').textContent = n ? n + ' ' + plural(n, 'element', 'elementy', 'elementów') : '';
   }
-  if (it.type === 'note' && !el.isContentEditable && el.textContent !== (it.text || '')) el.textContent = it.text || '';
+  if (it.type === 'note' && !el.isContentEditable) {
+    // sam tekst notatki, bez rzędu znaczków i uchwytów; przepisujemy tylko, gdy się różni (inaczej każda klatka przebudowywałaby notatkę)
+    const tn = [...el.childNodes].filter(n => !(n.nodeType === 1 && (n.classList.contains('emo') || n.classList.contains('hd'))));
+    if (tn.length !== 1 || tn[0].nodeType !== 3 || tn[0].data !== (it.text || '')) { for (const n of tn) n.remove(); el.insertBefore(document.createTextNode(it.text || ''), el.firstChild); }
+  }
+  if (EMO_T[it.type]) drawEmo(el, it);
   el.classList.toggle('sel', sel.has(it.id)); if (sel.has(it.id)) el.style.setProperty('--k', 1 / board.view.z);   // grubość linii zaznaczenia na ekranie
   let hd = el.querySelector('.hd');
   const showHd = sel.has(it.id) && (it.type === 'shape' ? sel.size === 1 : !isSoft(it) && soloSel()) && !(it.type === 'note' && el.isContentEditable);   // w edytowanej notatce uchwytów nie ma: tekst wpadałby do ich środka   // jeden element (kreski zaznaczone razem z nim się nie liczą)
@@ -354,6 +359,47 @@ function drawItem(it) {
   if (hd) scaleHandles(el);
   if (it.type === 'note' && el.isConnected) it.h = Math.max(20, el.offsetHeight);   // wysokość notatki wynika z tekstu
   if (ANCHOR[it.type]) { if (idxOf !== board.items) indexArrows(); const as = arrowIdx.get(it.id); if (as) for (const a of as) drawItem(a); }   // przyczepione strzałki idą za elementem
+}
+// znaczki (prośba Michała 14.12.2026): emoji przyklejone do dolnej krawędzi obrazu, notatki albo ramki, zawsze tej samej
+// wielkości na ekranie (--iz = 1/przybliżenie, ustawiane w applyView na samych rzędach znaczków). Pole `emoji` to lista znaków; obce znaczki z Blatu w przeglądarce też się pokażą.
+const emoRows = document.getElementsByClassName('emo');   // żywa lista, bez szukania przy każdej klatce
+const EMOJI = ['👍', '👎', '❤️', '⭐', '✅', '❌', '❓', '🔥'], EMO_T = { image: 1, note: 1, frame: 1 };
+const emoList = it => Array.isArray(it.emoji) ? it.emoji.filter(e => typeof e === 'string' && e && e.length <= 16) : [];
+function drawEmo(el, it) {
+  const list = emoList(it); let row = el.querySelector(':scope > .emo');
+  if (!list.length || (it.type === 'note' && el.isContentEditable)) { if (row) row.remove(); return; }   // w pisanej notatce znaczki wpadałyby do tekstu
+  if (!row) { row = document.createElement('div'); row.className = 'emo'; row.contentEditable = 'false'; row.style.setProperty('--iz', 1 / board.view.z); }
+  if (row.parentNode !== el) el.appendChild(row);
+  const key = list.join(' ');
+  if (row.dataset.k !== key) { row.dataset.k = key; row.textContent = ''; for (const e of list) { const s = document.createElement('span'); s.dataset.e = e; s.textContent = e; row.appendChild(s); } }
+}
+const emoTargets = () => selItems().filter(o => EMO_T[o.type]);
+// przełączenie znaczka na zaznaczonych: jeśli mają go wszystkie, znika ze wszystkich, inaczej dostają go te, które nie mają
+function toggleEmoji(e, list = emoTargets()) {
+  if (!list.length) return false;
+  snapshot();
+  const all = list.every(o => emoList(o).includes(e));
+  for (const o of list) { const l = emoList(o).filter(x => x !== e); if (!all) l.push(e); if (l.length) o.emoji = l; else delete o.emoji; drawItem(o); }
+  changed(); return true;
+}
+// wybór znaczka: rząd ośmiu przycisków w okienku menu, pod zaznaczeniem; zostaje otwarty, żeby dało się dodać kilka
+function emojiPick(x, y) {
+  const list = emoTargets();
+  if (!list.length) { tip(_t('Zaznacz obraz, notatkę albo ramkę')); return false; }
+  if (x == null) { const b = bbox(list), r = main.getBoundingClientRect(), v = board.view; x = r.left + v.x + b.x * v.z; y = r.top + v.y + (b.y + b.h) * v.z + 28; }   // pod rzędem znaczków
+  const m = $('#menu'); m.innerHTML = ''; delete m.dataset.set;
+  const row = document.createElement('div'); row.className = 'emopick';
+  const paint = () => { const t = emoTargets(); for (const b of row.children) b.classList.toggle('on', t.length > 0 && t.every(o => emoList(o).includes(b.dataset.e))); };
+  for (const e of EMOJI) {
+    const b = document.createElement('button'); b.className = 'ib'; b.dataset.e = e; b.innerHTML = '<i></i>'; b.firstChild.textContent = e;
+    b.onclick = () => { toggleEmoji(e); paint(); };
+    row.appendChild(b);
+  }
+  m.appendChild(row); paint();
+  m.style.display = 'block'; $('#abar').classList.remove('on');
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+  return true;
 }
 // czy zaznaczony jest dokładnie jeden element (kreski zaznaczone razem z nim się nie liczą); liczone raz na stan zaznaczenia
 // (ważne do zmiany zbioru sel, jego rozmiaru albo liczby elementów; drawAll liczy zawsze od nowa)
@@ -387,6 +433,8 @@ function frameCounts() { for (const f of board.items) if (f.type === 'frame') dr
 function applyView() {
   const v = board.view; viewRect = null;
   world.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.z + ')';
+  // znaczki: ta sama wielkość na ekranie; zmienna na samych rzędach znaczków (na #world przeliczałaby styl wszystkich elementów)
+  if (emoRows.length) for (const r of emoRows) r.style.setProperty('--iz', 1 / v.z);
   if (bgMode !== 'none') bgView();
   if (sel.size && sel.size <= 60) { const k = 1 / v.z; for (const id of sel) { const el = els.get(id); if (el) { el.style.setProperty('--k', k); if (el.querySelector('.hd')) scaleHandles(el); } } const g = $('#gbox'); if (g && g.style.display === 'block') { g.style.setProperty('--k', k); scaleHandles(g); } }   // linia i uchwyty zaznaczenia zostają tej samej wielkości także w trakcie przybliżania
   $('#zoomPct').textContent = Math.round(v.z * 100) + '%';
@@ -405,19 +453,34 @@ function changed() {
 let saving = null;
 // force: zapis w trakcie zmiany nazwy, wołany przez samą zmianę nazwy; inne zapisy w tym czasie czekają chwilę
 async function saveNow(force) {
+  if (dirSwitch && !force) return;   // w trakcie zmiany folderu nic nie zapisujemy (chooseDir zapisał wcześniej)
   if (renaming && !force) { if (dirty) { clearTimeout(saveT); saveT = setTimeout(saveNow, 300); } return; }
   while (saving) await saving;
   if (!board || !dirty) return;
   clearTimeout(saveT); dirty = false;
   const b = board;
   saving = (async () => {
-    try { const r = await api.boardSave(b.name, b); if (board === b) $('#saved').textContent = _t('zapisane'); boardRow(r && r.row); }
+    try {
+      // plik zmienił się na drugim komputerze: łączymy element po elemencie i zapisujemy jeszcze raz (najwyżej kilka prób)
+      let sent = itemsMap(b.items), r = await api.boardSave(b.name, b, board === b ? diskRev : null);
+      for (let k = 0; r && r.conflict && board === b && k < 4; k++) {
+        // w trakcie przeciągania albo pisania łączenie podmieniłoby elementy pod ręką: zapis czeka chwilę
+        if (busyEdit()) { dirty = true; clearTimeout(saveT); saveT = setTimeout(saveNow, 1000); return; }
+        if (wasGone) { b.items = unionItems(b.items, r.board.items || []); diskRev = r.rev; wasGone = false; drawAll(); }   // folder wrócił z inną treścią: nic nie usuwamy
+        else applyRemote(r.board, r.rev, true);
+        sent = itemsMap(b.items); r = await api.boardSave(b.name, b, diskRev);
+      }
+      if (r && r.conflict) throw new Error('konflikt zapisu');
+      if (board === b) { if (r && r.rev) { diskRev = r.rev; syncBase = sent; wasGone = false; } noteImgs(b.items); $('#saved').textContent = _t('zapisane'); }
+      boardRow(r && r.row);
+    }
     catch (e) {
       errors.push(e.message);
       // folder blatu zniknął (kosz, Finder, Eksplorator, odłączony dysk, OneDrive): zmiany zostają w oknie,
       // napis mówi o tym wprost, a zapis próbuje dalej co 10 s — gdy folder wróci, wszystko się zapisze
       const gone = /nie istnieje/.test(e.message);
-      if (gone) boardsCache = boardsCache.filter(x => x.name !== b.name);   // przejście na inny blat nie jest blokowane
+      if (gone) boardsCache = boardsCache.filter(x => x.name !== b.name);
+      if (gone && board === b) wasGone = true;   // folder, który wróci z inną treścią, dostaje sumę: nasze elementy i jego   // przejście na inny blat nie jest blokowane
       if (board === b) { dirty = true; $('#saved').textContent = gone ? _t('Folder blatu zniknął — zmiany nie są zapisywane') : _t('nie udało się zapisać'); clearTimeout(saveT); saveT = setTimeout(saveNow, gone ? 10000 : 2000); }
     }
   })();
@@ -481,7 +544,9 @@ async function openBoard(name) {
   setBoard(b);
 }
 function setBoard(b) {
+  const rev = b.rev; delete b.rev;
   board = b; board.items = board.items || []; board.view = board.view || { x: 0, y: 0, z: 1 };
+  seenImgs = new Set(); remoteGone = new Set(); wasGone = false; setSynced(board.items, rev);
   for (const el of els.values()) el.remove(); els.clear();
   sel.clear(); undoStack.length = 0; redoStack.length = 0;
   if (renameEnd) renameEnd(false);   // pole nazwy należało do poprzedniego blatu
@@ -503,7 +568,105 @@ const pending = new Set();
 function pruneImages(b) {
   const keep = [...pending].filter(k => k.startsWith(b.name + '/')).map(k => k.slice(b.name.length + 1));
   for (const i of [...b.items, ...(clip && clip.board === b.name ? clip.items : [])]) if (i.img) { if (i.img.full) keep.push(i.img.full); if (i.img.thumb) keep.push(i.img.thumb); }   // wycięte obrazy czekają w schowku
-  api.imagesPrune(b.name, keep);
+  // usuwamy tylko obrazy, które ten komputer widział w blacie (seenImgs) — nie te, które przyszły z drugiego komputera przed jego board.json
+  if (b === board) noteImgs(b.items);
+  return api.imagesPrune(b.name, keep, b === board ? [...seenImgs].filter(f => !remoteGone.has(f)) : []);
+}
+
+/* ---------- synchronizacja przez folder w chmurze ---------- */
+// Blaty w folderze OneDrive, Dropboxa albo Dysku Google zmieniają się też na drugim komputerze. Okno pamięta wersję pliku
+// (diskRev) i stan elementów z chwili ostatniego odczytu albo zapisu (syncBase). Gdy plik na dysku jest inny, łączymy
+// element po elemencie: zmiana z jednej strony wygrywa z brakiem zmiany po drugiej; gdy obie strony zmieniły ten sam
+// element, zostaje wersja z tego komputera, a usunięcie przegrywa z edycją (nic nie ginie po cichu). Widok zostaje nasz.
+let diskRev = null, syncBase = new Map(), seenImgs = new Set(), remoteGone = new Set(), wasGone = false, dirSwitch = false;
+const itemsMap = items => new Map(items.map(i => [i.id, JSON.stringify(i)]));
+const imgFiles = items => { const f = []; for (const i of items) if (i.img) { if (i.img.full) f.push(i.img.full); if (i.img.thumb) f.push(i.img.thumb); } return f; };
+function noteImgs(items) { for (const f of imgFiles(items)) seenImgs.add(f); }
+function setSynced(items, rev) { diskRev = rev || null; syncBase = itemsMap(items); noteImgs(items); }
+// czy trwa coś, czego łączenie nie może podmienić pod ręką: przeciąganie, pisanie w notatce, nazwa ramki lub blatu
+const busyEdit = () => { const a = document.activeElement; return !!drag || !!(a && (a.isContentEditable || /^(INPUT|TEXTAREA)$/.test(a.tagName))); };
+function mergeItems(base, mine, theirs) {
+  const M = new Map(mine.map(i => [i.id, i])), Ms = itemsMap(mine), T = itemsMap(theirs), out = [];
+  let took = 0;
+  for (const id of [...Ms.keys(), ...[...T.keys()].filter(id => !Ms.has(id))]) {
+    const b = base.get(id), m = Ms.get(id), t = T.get(id);
+    let v = m;
+    if (m !== t) {
+      if (m === b) { v = t; took++; }                       // tu bez zmian, tam zmiana albo usunięcie
+      else if (t !== b && m === undefined) { v = t; took++; } // tu usunięty, tam zmieniony: zostaje
+    }
+    if (v === undefined) continue;
+    if (v === m) { out.push(M.get(id)); continue; }
+    const o = M.get(id), n = JSON.parse(v);
+    if (o) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, n); out.push(o); }   // ten sam obiekt: odwołania w oknie zostają ważne
+    else out.push(n);
+  }
+  return { items: out, took };
+}
+// suma bez usuwania: elementy z drugiej wersji, których tu nie ma (kopia konfliktu chmury, folder, który wrócił z inną treścią)
+function unionItems(mine, theirs) { const ids = new Set(mine.map(i => i.id)); return mine.concat(theirs.filter(i => i && i.id && !ids.has(i.id)).map(i => JSON.parse(JSON.stringify(i)))); }
+function applyRemote(theirs, rev, inSave) {   // inSave: wołane z zapisu, który zaraz zapisze wynik
+  const before = board.items, r = mergeItems(syncBase, before, theirs.items || []);
+  const keep = new Set(r.items.map(i => i.id)), gone = new Set(before.filter(i => !keep.has(i.id)).map(i => i.id));
+  const imgsNow = new Set(imgFiles(r.items)); for (const f of imgFiles(before)) if (!imgsNow.has(f)) remoteGone.add(f);   // obraz usunięty tam: pliku tu nie sprzątamy (tam można cofnąć)
+  board.items = r.items; setSynced(theirs.items || [], rev);
+  if (gone.size) detachGone(gone);
+  if (r.took) {
+    undoStack.length = 0; redoStack.length = 0;   // cofanie zabrałoby zmiany z drugiego komputera
+    sel = new Set([...sel].filter(id => byId(id)));
+    drawAll(); tip(_t('Blat zaktualizowany zmianami z drugiego komputera'));
+  }
+  const ms = itemsMap(board.items);
+  if (!inSave && (ms.size !== syncBase.size || [...ms].some(([id, s]) => syncBase.get(id) !== s))) changed();   // nasze zmiany jeszcze nie są w pliku
+  return r.took;
+}
+// kopie konfliktów zostawione przez chmurę: dołączamy ich elementy, których tu nie ma, a kopię program odkłada obok
+function applyCopies(copies) {
+  const n0 = board.items.length;
+  for (const c of copies) board.items = unionItems(board.items, c.items || []);
+  if (board.items.length !== n0) { snapshot(); drawAll(); changed(); }
+  tip(_t('Dołączono drugą wersję blatu zostawioną przez chmurę'));
+}
+// sprawdzanie co 3 s (gdy okno widać) i po powrocie do okna; nie w trakcie przeciągania, pisania, zapisu ani zmiany folderu
+let syncing = false;
+async function syncCheck() {
+  if (!board || !api.boardPeek || renaming || saving || syncing || dirSwitch || busyEdit()) return false;
+  syncing = true;
+  try {
+    const b = board, r = await api.boardPeek(b.name, diskRev);
+    if (!r || board !== b || saving || renaming || dirSwitch || busyEdit()) return false;
+    if (r.board) applyRemote(r.board, r.rev);
+    if (r.copies && r.copies.length) { applyCopies(r.copies); for (const c of r.copies) api.boardCopyDone(b.name, c.file); }
+    return true;
+  } finally { syncing = false; }
+}
+// obraz, którego plik jeszcze nie przyszedł z chmury, próbuje się wczytać ponownie (co 3 s, przez minutę)
+function retryImages() {
+  for (const im of world.querySelectorAll('img[data-err]')) {
+    const n = +im.dataset.err; if (n > 20) continue;
+    const s = im.getAttribute('src'); im.dataset.err = n + 1; im.removeAttribute('src'); im.src = s;
+  }
+}
+setInterval(() => { if (document.visibilityState === 'visible') { syncCheck(); retryImages(); } }, 3000);
+let listT = 0;
+addEventListener('focus', () => { syncCheck(); if (board && Date.now() - listT > 15000) { listT = Date.now(); refreshBoards(); } });   // nowe blaty z drugiego komputera
+// wybór folderu blatów (Finder / Eksplorator); pusty folder dostaje kopie blatów z poprzedniego
+async function chooseDir() {
+  while (renaming) await renaming;
+  clearTimeout(viewT); if (viewT) { viewT = 0; dirty = true; }
+  await saveNow();
+  if (dirty && board && byName(board.name)) { tip(_t('Nie udało się zapisać — spróbuję jeszcze raz')); return; }
+  if (board) await pruneImages(board);   // jeszcze w starym folderze
+  dirSwitch = true;
+  try {
+    let d; try { d = await api.dirChoose(); } catch (e) { errors.push(e.message); tip(_t('Nie udało się skopiować blatów do nowego folderu')); return; }
+    if (!d) return;
+    board = null; dirty = false; clearTimeout(saveT);   // stary blat nie może zapisać się do nowego folderu
+    const r = await refreshBoards();
+    const name = r.last && r.boards.some(b => b.name === r.last) ? r.last : r.boards[0] && r.boards[0].name;
+    if (name) await openBoard(name); else setBoard(await api.boardNew(_t('Pierwszy blat')));
+    if (d.copied) tip(_t('Blaty skopiowane do nowego folderu') + ': ' + d.copied);
+  } finally { dirSwitch = false; }
 }
 // Zmiana nazwy dotyczy blatu otwartego w chwili jej rozpoczęcia — nawet jeśli w trakcie kliknięto inny blat.
 // Kolejne zmiany nazwy czekają na poprzednią; przełączenie blatu, nowy blat, kosz i zamykanie też.
@@ -633,7 +796,7 @@ function addNote(p, text) {
 function editNote(it) {
   const el = els.get(it.id); if (!el) return;
   el.contentEditable = 'plaintext-only';   // wklejony tekst bez formatowania i obrazków
-  for (const h of el.querySelectorAll('.hd')) h.remove();   // uchwyty siedzą w elemencie notatki — na czas pisania muszą zniknąć
+  for (const h of el.querySelectorAll('.hd, .emo')) h.remove();   // uchwyty i znaczki siedzą w elemencie notatki — na czas pisania muszą zniknąć
   el.focus();
   const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   const done = () => {
@@ -1026,6 +1189,8 @@ function changedView() { clearTimeout(viewT); viewT = setTimeout(() => { viewT =
 let drag = null, spaceDown = false;
 main.addEventListener('pointerdown', e => {
   if (e.target.closest('input')) return;
+  const em = !e.button && !e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey && tool === 'select' && e.target.closest('.emo span');
+  if (em) { const o = byId(em.closest('.it').dataset.id); if (o) { e.preventDefault(); hideMenu(); toggleEmoji(em.dataset.e, [o]); return; } }
   const it = e.target.closest('.it'), item = it && byId(it.dataset.id);
   if (item && item.type === 'note' && els.get(item.id).isContentEditable) return;
   main.focus({ preventScroll: true });
@@ -1277,6 +1442,7 @@ main.addEventListener('contextmenu', e => {
     [_t('Ramka wokół zaznaczonych'), () => frameAround(selItems()), MOD + 'G'],
     [_t('Na wierzch'), () => reorder(1)], [_t('Na spód'), () => reorder(-1)],
     [_t('Pokaż'), () => fit(selItems()), 'Z'],
+    ...(emoTargets().length ? [[_t('Znaczek…'), () => emojiPick(e.clientX, e.clientY), 'R']] : []),
     '-', [_t('Usuń'), removeSel, isMac ? '⌫' : 'Delete', 'warn']
   ] : [
     [_t('Notatka'), () => addNote(p), 'T'],
@@ -1492,6 +1658,7 @@ addEventListener('keydown', e => {
   else if (k === 'm') { setTool('pen'); setGum(false); }
   else if (k === 'k') setTool('shape');
   else if (k === 'e') setGum(true);
+  else if (k === 'r') emojiPick();
   else if (k === 'a') arrange();
   else if (k === 'p') toggleTop();
   else if (k === '0') fit();
@@ -1611,7 +1778,7 @@ function renderKeys() {
   ];
   $('#keys').innerHTML = '<div class="kc"><div class="kh"><b>' + _t('Skróty klawiszowe') + '</b><span>' + _t('? otwiera tę ściągę · Esc zamyka') + '</span></div>'
     + row(0, [K('1', _t('100%')), K('0', _t('całość'))])
-    + row(20, [K('E', _t('gumka')), K('T', _t('notatka')), K('P', _t('zawsze na wierzchu'))])
+    + row(20, [K('E', _t('gumka')), K('R', _t('znaczek')), K('T', _t('notatka')), K('P', _t('zawsze na wierzchu'))])
     + row(34, [K('A', _t('ułóż zaznaczone')), K('F', _t('ramka')), K('K', _t('kształty') + '<em>' + SHIFT + ' ' + _t('prosto, kwadrat') + '</em>')])
     + row(54, [K('Z', _t('dopasuj zaznaczone')), K('V', _t('zaznaczanie') + '<em>Esc ' + _t('odznacz') + '</em>'), K('M', _t('mazak') + '<em>' + SHIFT + ' ' + _t('prosta kreska') + '</em>')])
     + row(0, [K('Tab', _t('ukryj interfejs'), 'w'), K(_t('spacja'), _t('przytrzymaj i przeciągnij: przesuwanie płótna'), 'sp')])
@@ -1641,6 +1808,7 @@ function showSettings() {
     [_t('Kratka z przyciąganiem'), () => setBg('grid'), bgMode === 'grid' ? '✓' : ''],
     [_t('Tło gładkie'), () => setBg('none'), bgMode === 'none' ? '✓' : ''],
     '-',
+    ...(api.dirChoose ? [[_t('Folder blatów…'), chooseDir], '-'] : []),
     [_t('Skróty klawiszowe'), () => toggleKeys(true), '?'],
     '-',
     [_t('Ukryj interfejs'), () => toggleBare(true), 'Tab'],   // w trybie bez nawigacji przycisku ustawień nie widać, więc tylko „ukryj”
@@ -1780,6 +1948,8 @@ function initUi() {
 
 /* ---------- polecenia testowe (umiejętność test-w-przegladarce) ---------- */
 window.blatTest = {
+  syncCheck: () => syncCheck(),
+  emoji: e => toggleEmoji(e), emojiPick: () => emojiPick(),
   state: () => ({ board: board && board.name, items: board ? board.items.length : 0, sel: [...sel], view: board && { ...board.view }, tool, dirty, errors: errors.slice() }),
   items: () => JSON.parse(JSON.stringify(board.items)),
   // n sztucznych obrazów w kolorach — do testów i do sprawdzianu wydajności
@@ -2493,6 +2663,80 @@ window.blatTest = {
       setTool('select'); sel = new Set([a1.id, a2.id, r1.id, a3.id, a4.id, im.id, r2.id]); removeSel(); this.bg(was); board.view = v0; applyView(); }
     this.keys(true); ok(keysOpen() && $('#keys .kc') && $('#keys .kc').getBoundingClientRect().width < innerWidth, 'ściąga skrótów otwiera się i mieści w oknie');
     this.keys(false); ok(!keysOpen(), 'ściąga skrótów się zamyka');
+    // znaczki (prośba Michała 14.12.2026): emoji na dolnej krawędzi obrazu, notatki albo ramki
+    { sel.clear(); setTool('select'); const [im] = (await this.addTest(1, 800, 600)).map(byId); Object.assign(im, { x: 40000, y: 40000, w: 400, h: 300 });
+      const nt = byId(this.note(40500, 40000, 'pomysł')); board.view = { x: 300 - 40000, y: 200 - 40000, z: 1 }; applyView(); drawAll();
+      sel = new Set([im.id, nt.id]); drawAll(); this.emoji('👍');
+      const es = o => [...els.get(o.id).querySelectorAll('.emo span')].map(s => s.textContent).join('');
+      ok(im.emoji && im.emoji.join('') === '👍' && nt.emoji && nt.emoji.join('') === '👍' && es(im) === '👍' && es(nt) === '👍', 'znaczek trafia na wszystkie zaznaczone i widać go na blacie');
+      this.emoji('⭐'); ok(es(im) === '👍⭐', 'kilka znaczków obok siebie');
+      this.emoji('👍'); ok(es(im) === '⭐' && im.emoji.join('') === '⭐', 'ten sam znaczek drugi raz zdejmuje go');
+      this.undo(); ok(es(byId(im.id)) === '👍⭐', 'cofnięcie przywraca znaczek');
+      const ir = () => els.get(im.id).querySelector('.emo span').getBoundingClientRect().height;
+      const h1 = ir(); zoomAt(0.4); const h2 = ir(); zoomAt(2.5 / board.view.z); const h3 = ir(); board.view = { x: 300 - 40000, y: 200 - 40000, z: 1 }; applyView();
+      ok(h1 > 14 && Math.abs(h1 - h2) < 1.5 && Math.abs(h1 - h3) < 1.5, 'znaczek ma tę samą wielkość na ekranie przy każdym przybliżeniu (' + [h1, h2, h3].map(Math.round) + ')');
+      const ib = els.get(im.id).getBoundingClientRect(), sp = els.get(im.id).querySelector('.emo span').getBoundingClientRect();
+      ok(sp.top < ib.bottom && sp.bottom > ib.bottom && sp.left >= ib.left, 'znaczek siedzi na dolnej krawędzi, od lewej');
+      // notatka: po zmianie tekstu znaczki zostają, a do tekstu nie trafiają
+      const n2 = byId(nt.id); n2.emoji = ['❓']; drawItem(n2); editNote(n2); const ne = els.get(n2.id); ne.textContent = 'nowy tekst'; ne.blur(); drawItem(n2);
+      ok(n2.text === 'nowy tekst' && es(n2) === '❓', 'pisanie w notatce nie zabiera znaczka ani nie wpisuje go do tekstu');
+      // R otwiera wybór, kliknięcie dodaje
+      sel = new Set([im.id]); drawAll(); dispatchEvent(new KeyboardEvent('keydown', { key: 'r', code: 'KeyR' }));
+      const pk = $('#menu .emopick'); ok(pk && pk.children.length === 8 && $('#menu').style.display === 'block', 'R otwiera wybór ośmiu znaczków');
+      if (pk) { const fire = pk.querySelector('[data-e="🔥"]'); fire.click(); ok(byId(im.id).emoji.includes('🔥') && fire.classList.contains('on') && $('#menu').style.display === 'block', 'kliknięcie w wyborze dodaje znaczek i wybór zostaje otwarty'); }
+      hideMenu();
+      // kliknięcie znaczka na blacie zdejmuje go
+      const fs = [...els.get(im.id).querySelectorAll('.emo span')].find(s => s.dataset.e === '🔥'), fr = fs.getBoundingClientRect();
+      fs.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, clientX: fr.left + 4, clientY: fr.top + 4, pointerId: 1 })); main.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: fr.left + 4, clientY: fr.top + 4, pointerId: 1 }));
+      ok(!byId(im.id).emoji.includes('🔥') && byId(im.id).x === 40000, 'kliknięcie znaczka na blacie zdejmuje go i nie przesuwa obrazu');
+      const s2 = els.get(im.id).querySelector('.emo span'), r2 = s2.getBoundingClientRect();
+      s2.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, shiftKey: true, clientX: r2.left + 4, clientY: r2.top + 4, pointerId: 1 })); main.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, shiftKey: true, clientX: r2.left + 4, clientY: r2.top + 4, pointerId: 1 }));
+      ok(byId(im.id).emoji.length === 2, '⇧ / Shift + klik na znaczku zaznacza, nie zdejmuje znaczka');
+      const nr = els.get(nt.id).querySelector('.emo'); drawItem(byId(nt.id)); drawAll();
+      ok(nr && els.get(nt.id).querySelector('.emo') === nr, 'notatka ze znaczkiem nie przebudowuje się przy każdym rysowaniu');
+      // sama kreska mazaka nie dostaje znaczka
+      sel.clear(); drawAll(); ok(this.emojiPick() === false, 'bez obrazu, notatki ani ramki wybór się nie otwiera');
+      ok(_t('Znaczek…') && renderKeys.toString().includes("K('R'"), 'R jest w ściądze skrótów');
+      sel = new Set([im.id, nt.id]); removeSel(); }
+    // synchronizacja przez folder w chmurze (prośba Michała 14.12.2026): zmiany z drugiego komputera łączą się element po elemencie
+    { const tb = board.name, it = (id, x) => ({ id, type: 'note', x, y: 0, w: 100, h: 50, text: id });
+      const base = [it('a', 0), it('b', 0), it('c', 0), it('d', 0)];
+      const m = mergeItems(itemsMap(base), [it('a', 5), it('b', 0), it('d', 7)], [it('a', 0), it('b', 9), it('c', 0), it('e', 0)]).items, g = id => m.find(i => i.id === id);
+      ok(g('a') && g('a').x === 5 && g('b') && g('b').x === 9 && !g('c') && g('d') && g('d').x === 7 && g('e'), 'łączenie zmian z dwóch komputerów element po elemencie');
+      const m2 = mergeItems(itemsMap(base), [it('a', 1), it('b', 0), it('c', 0), it('d', 0)], [it('a', 2), it('b', 0), it('c', 0)]).items;
+      ok(m2.find(i => i.id === 'a').x === 1 && !m2.find(i => i.id === 'd'), 'ten sam element zmieniony na obu: zostaje wersja z tego komputera; usunięty tam znika tu');
+      sel.clear(); setTool('select'); await saveNow();
+      api._external(tb, j => j.items.push({ id: 'zdalna1', type: 'note', x: 50000, y: 50000, w: 200, h: 100, text: 'z biura', z: 1 }));
+      ok(await this.syncCheck() && byId('zdalna1') && els.has('zdalna1'), 'notatka dodana na drugim komputerze pojawia się na blacie');
+      snapshot(); board.items.push({ id: 'lokalna1', type: 'note', x: 50300, y: 50000, w: 200, h: 100, text: 'z domu', z: 1 }); drawAll(); changed();
+      api._external(tb, j => j.items.push({ id: 'zdalna2', type: 'note', x: 50600, y: 50000, w: 200, h: 100, text: 'też z biura', z: 1 }));
+      await saveNow(); const st = (await api.boardLoad(tb)).items.map(i => i.id);
+      ok(byId('zdalna2') && els.has('zdalna2') && st.includes('zdalna2') && st.includes('lokalna1') && !dirty, 'zmiany z obu komputerów naraz zapisują się razem');
+      ok(!(await this.syncCheck()), 'po własnym zapisie blat nie wczytuje się drugi raz');
+      api._external(tb, j => { j.items = j.items.filter(i => i.id !== 'zdalna1'); }); await this.syncCheck();
+      ok(!byId('zdalna1') && !els.has('zdalna1'), 'notatka usunięta na drugim komputerze znika');
+      sel = new Set(['zdalna2', 'lokalna1']); removeSel(); await saveNow();
+      // sprzątanie obrazów: plik, którego ten komputer nie widział w blacie (przyszedł z chmury przed board.json), zostaje
+      await api.imagePut(tb, 'z-chmury.jpg', new Uint8Array([1, 2])); await pruneImages(board);
+      ok(api._files().has(tb + '/z-chmury.jpg'), 'obraz z drugiego komputera bez jego blatu nie znika przy sprzątaniu');
+      seenImgs.add('z-chmury.jpg'); await pruneImages(board);
+      ok(!api._files().has(tb + '/z-chmury.jpg'), 'obraz usunięty z blatu na tym komputerze jest sprzątany');
+      // obraz usunięty na drugim komputerze: plik zostaje (tam można cofnąć usunięcie)
+      await api.imagePut(tb, 'tam-usuniety.jpg', new Uint8Array([1])); snapshot(); board.items.push({ id: 'obr-z', type: 'image', x: 52000, y: 50000, w: 100, h: 100, img: { full: 'tam-usuniety.jpg', w: 100, h: 100 }, z: 1 }); drawAll(); changed(); await saveNow();
+      api._external(tb, j => { j.items = j.items.filter(i => i.id !== 'obr-z'); }); await this.syncCheck(); await pruneImages(board);
+      ok(!byId('obr-z') && api._files().has(tb + '/tam-usuniety.jpg'), 'obraz usunięty na drugim komputerze nie jest tu sprzątany');
+      // pisanie w notatce w chwili, gdy przychodzą zmiany z drugiego komputera: zapis czeka, tekst nie ginie
+      const pn = byId(this.note(53000, 50000, 'stary')); await saveNow(); editNote(pn); const pe = els.get(pn.id);
+      api._external(tb, j => { const o = j.items.find(i => i.id === pn.id); o.x += 40; j.items.push({ id: 'zdalna3', type: 'note', x: 53500, y: 50000, w: 200, h: 100, text: 'x', z: 1 }); });
+      snapshot(); byId('zdalna2') || 0; changed(); await saveNow();
+      ok(dirty && byId(pn.id) === pn, 'w trakcie pisania zapis z konfliktem czeka i nie podmienia notatki');
+      pe.textContent = 'nowy tekst'; pe.blur(); await new Promise(r => setTimeout(r)); clearTimeout(saveT); await saveNow();
+      const st2 = (await api.boardLoad(tb)).items, pz = st2.find(i => i.id === pn.id);
+      ok(pz && pz.text === 'nowy tekst' && pz.x === pn.x && st2.some(i => i.id === 'zdalna3') && !dirty, 'po skończeniu pisania tekst i zmiany z drugiego komputera zapisują się razem');
+      // kopia konfliktu zostawiona przez chmurę: jej elementy dołączają się, kopia już nie wraca
+      api._copy(tb, [{ id: 'z-kopii', type: 'note', x: 54000, y: 50000, w: 200, h: 100, text: 'z kopii', z: 1 }]);
+      ok(await this.syncCheck() && byId('z-kopii') && !(await this.syncCheck()), 'kopia konfliktu chmury dołącza się raz');
+      sel = new Set(['zdalna3', 'z-kopii', pn.id]); removeSel(); await saveNow(); }
     await api.boardTrash(name); await refreshBoards(); setBg(bgUser, true);
     return fail;
   },

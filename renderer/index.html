@@ -75,6 +75,15 @@ main{grid-row:2;position:relative;overflow:hidden;border-top-left-radius:12px;ba
 .noside main{border-top-left-radius:0}
 #world{position:absolute;left:0;top:0;transform-origin:0 0}
 .it{position:absolute}
+/* znaczki: rząd na dolnej krawędzi, od lewej; skala 1/przybliżenie trzyma ich wielkość na ekranie */
+.it>.emo{position:absolute;left:0;top:100%;display:flex;gap:4px;transform:scale(var(--iz,1)) translate(16px,-50%);transform-origin:0 0;z-index:3;white-space:nowrap;user-select:none}
+.it>.emo span{display:block;padding:0 7px;height:24px;line-height:24px;border-radius:12px;background:var(--menu);box-shadow:var(--menush);font-size:14px;font-style:normal;color:var(--text);cursor:pointer}
+.it>.emo span:hover{background:var(--hover)}
+#menu .emopick{display:flex;gap:2px}
+#menu .emopick .ib{width:34px;height:32px}
+#menu .emopick .ib>i{display:block;font-style:normal;font-size:18px;line-height:1;transition:transform .35s var(--spring)}
+#menu .emopick .ib:hover>i{transform:translateY(-1px)}
+#menu .emopick .ib.wcis>i{transform:scale(.84);transition:transform .09s ease-out}
 .it.frame{border-radius:12px;background:var(--frame)}
 .it.frame .fl{position:absolute;left:14px;top:9px;font-size:12px;color:var(--muted);white-space:nowrap;transform-origin:0 0}
 .it.frame .fl b{font-weight:500;color:var(--text2);margin-right:6px}

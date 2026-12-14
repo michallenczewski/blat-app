@@ -41,6 +41,24 @@ Kratka z przyciąganiem albo gładkie tło — do wyboru w ustawieniach, zapami�
 
 Gdy kratka jest włączona, przyciąga się do oczka, które widać (`gsnap`, `gridPt`; oczko to zawsze liczba całkowita): przesuwany element lewym górnym narożnikiem (`snapMove`), przeciągany narożnik przy zmianie rozmiaru (`resizeBox`), nowa ramka, prostokąt i elipsa oraz wolne końce strzałek. Przyciąganie do innych elementów wygrywa z kratką (w swojej osi; przy obrazie z zachowanymi proporcjami kratka działa tylko wtedy, gdy nic innego nie przyciąga). ⌥ / Alt wyłącza oba. Koniec strzałki najpierw szuka elementu pod kursorem, a na kratkę staje dopiero, gdy nic nie złapał. Sprawdziany zaczynają bez kratki i na końcu przywracają ustawienie, nie zapisując go (`setBg(m, true)`).
 
+## Znaczki (pole `emoji`)
+
+Obraz, notatka i ramka mogą mieć listę emoji w polu `emoji` (np. `["👍", "⭐"]`). Rząd znaczków siedzi na dolnej krawędzi elementu, 16 px ekranu od lewego rogu (żeby nie zasłaniał uchwytu), i ma zawsze tę samą wielkość na ekranie: `scale(var(--iz))`, gdzie `--iz` = 1/przybliżenie ustawiane w `applyView` tylko na samych rzędach znaczków (na `#world` przeliczałoby styl wszystkich elementów przy każdej klatce). Wybór ośmiu znaczków (`emojiPick`) otwiera klawisz R albo prawy klik („Znaczek…”); przycisk przełącza znaczek na wszystkich zaznaczonych, kliknięcie znaczka na blacie go zdejmuje. W pisanej notatce znaczków nie ma, żeby nie trafiły do tekstu.
+
+## Synchronizacja przez folder w chmurze
+
+Folder blatów da się wskazać w ustawieniach („Folder blatów…”, `settings.dir` w procesie głównym), np. w OneDrive, Dropboxie albo na Dysku Google; ten sam folder wskazuje się na drugim komputerze. Pusty nowy folder dostaje kopie blatów z poprzedniego (stare zostają na miejscu); folder, w którym blaty już są, zostaje bez zmian. Serwera nie ma — pliki przenosi program chmury.
+
+- **Wersja pliku.** Skrót (sha1) treści `board.json`, liczony z tych samych bajtów, które przeczytano albo zapisano (`readStrict`, `sha(data)`); `fileRev` do szybkiego sprawdzania przelicza go tylko po zmianie czasu, rozmiaru albo i-węzła pliku. Okno podaje wersję przy zapisie; jeśli na dysku jest inna, `board-save` niczego nie zapisuje i oddaje stan z dysku.
+- **Plik w trakcie synchronizacji** (pusty albo ucięty) nie jest łączony ani zastępowany kopią `.bak` (starszą, mogła przyjść z drugiego komputera): podgląd czeka, zapis rzuca błąd i ponawia się za 2 s.
+- **Łączenie element po elemencie** (`mergeItems`, trójstronnie: stan z ostatniego odczytu/zapisu `syncBase`, okno, dysk). Zmiana z jednej strony wygrywa z brakiem zmiany po drugiej; ten sam element zmieniony na obu — zostaje wersja z tego komputera; usunięcie przegrywa z edycją. Przyjęta zmiana trafia do tego samego obiektu (odwołania w oknie zostają ważne). Strzałki przyczepione do usuniętych elementów się odpinają. Widok i nazwa zostają z okna. Po przyjęciu cudzych zmian cofanie jest czyszczone.
+- **Nie pod ręką:** w trakcie przeciągania albo pisania (notatka, nazwa ramki lub blatu) ani sprawdzanie, ani zapis z konfliktem nie łączą — zapis czeka sekundę i próbuje znowu.
+- **Sprawdzanie** co 3 s, gdy okno widać, i po powrocie do okna (`board-peek`); lista blatów odświeża się po powrocie do okna najwyżej co 15 s.
+- **Kopie konfliktów chmury** („board (… conflicted copy …).json” z Dropboxa, „board-KOMPUTER.json” z OneDrive): ich elementy, których w blacie nie ma, dołączają się (bez usuwania), a kopia zostaje obok jako `….polaczona`.
+- **Folder, który zniknął i wrócił** z inną treścią dostaje sumę: elementy z okna i te z pliku (nic nie jest usuwane).
+- **Obrazy** przychodzą z chmury osobno i bywają po `board.json`: obraz, który się nie wczytał, próbuje ponownie co 3 s przez minutę. Sprzątanie nieużywanych obrazów usuwa tylko pliki, które to okno widziało w blacie (`seenImgs`), i nie te, które usunięto na drugim komputerze (`remoteGone`, tam można cofnąć).
+- **Czego nie ma:** pracy na żywo we dwóch. Ten sam element zmieniony naraz na obu komputerach — wygrywa ten, który zapisze. Pliki tymczasowe i `board.json.bak` też jadą przez chmurę.
+
 ## Ikona
 
 Źródło to `projekt/logo/blat.svg` (wypchnięta kratka na #FF6B1A, wspólna rodzina z Gapą i Modo). `build/icon.png` (1024 px, kwadrat 824 px według siatki Apple), `build/icon-win.png` (1024 px, bez marginesu, tak jak w Gapie — inaczej w menu Start ikona wychodzi mniejsza od ikon Gapy i Modo) i `renderer/favicon.png` (64 px) renderujemy z niego przez `rsvg-convert`.
@@ -115,4 +133,4 @@ Ten sam wygląd (zmienne kolorów, nagłówek, przyciski okna), ten sam sposób 
 - **Pamięć:** tablica z kilkuset dużymi obrazami zajmuje więcej niż około 1,5 GB albo cofanie zauważalnie zwalnia. Wtedy wirtualizacja elementów poza ekranem albo cofanie oparte na różnicach.
 - **Wydajność:** sprawdzian wydajności spada o więcej niż 30% względem tabeli w umiejętności `sprawdzian-wydajnosci`, albo przesuwanie przy 500 obrazach schodzi poniżej 50 klatek. Wtedy rozważamy canvas lub WebGL.
 - **Wspólny kod z Gapą:** gdy kopiujemy z Gapy więcej niż dekodery i aktualizację, czas na wspólny pakiet.
-- **Synchronizacja z Blatem w przeglądarce:** format jest zgodny w nazwach typów, ale synchronizacja to osobny projekt, nie łatka na wersję desktopową.
+- **Synchronizacja z Blatem w przeglądarce:** format jest zgodny w nazwach typów, ale synchronizacja to osobny projekt, nie łatka na wersję desktopową. Synchronizacja między komputerami przez folder w chmurze (wyżej) nie jest tym projektem; jeśli zaczną ginąć zmiany przy pracy na dwóch komputerach naraz albo pojawi się potrzeba pracy na żywo, wracamy do serwera jak w Blacie na plankton.group.

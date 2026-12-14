@@ -1,7 +1,7 @@
 // Blat — proces główny: okno, tablice na dysku, przyjmowanie plików, aktualizacje.
 // Tablica to folder „Nazwa.blat” w Dokumenty/Blat: board.json (układ) + img/ (obrazy, raz zapisane).
 // Zapis układu jest lekki (sam JSON), więc może być automatyczny i częsty. Szczegóły w ARCHITEKTURA.md.
-const { app, BrowserWindow, ipcMain, shell, protocol, net, nativeTheme, Menu, screen, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, protocol, net, nativeTheme, Menu, screen, clipboard, nativeImage, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -76,6 +76,36 @@ async function readBoard(dir) {
   try { return JSON.parse(await fsp.readFile(path.join(dir, 'board.json'), 'utf8')); }
   catch (err) { return JSON.parse(await fsp.readFile(path.join(dir, 'board.json.bak'), 'utf8')); }   // uszkodzony albo pusty plik → kopia
 }
+// Wersja pliku (rev) = skrót treści board.json. Okno podaje ją przy zapisie: jeśli plik zmienił się w międzyczasie
+// (drugi komputer przez OneDrive, Dropbox, Dysk Google), zapis nie nadpisuje go, tylko oddaje oknu stan z dysku do połączenia.
+// Skrót liczymy tylko, gdy zmienił się czas zapisu albo rozmiar pliku, więc częste sprawdzanie nic nie kosztuje.
+const revCache = new Map();
+const sha = s => crypto.createHash('sha1').update(s).digest('hex');
+async function fileRev(f) {
+  let st; try { st = await fsp.stat(f); } catch (e) { return null; }
+  const c = revCache.get(f);
+  if (c && c.m === st.mtimeMs && c.s === st.size && c.i === st.ino) return c.rev;   // podmiana pliku (zapis atomowy) zmienia też i-węzeł
+  let txt; try { txt = await fsp.readFile(f, 'utf8'); } catch (e) { return null; }
+  const rev = sha(txt); revCache.set(f, { m: st.mtimeMs, s: st.size, i: st.ino, rev }); return rev;
+}
+// Sam board.json, bez kopii zapasowej: treść i wersja z tych samych bajtów. null = brak pliku; bad = plik w trakcie
+// synchronizacji (pusty albo ucięty) — wtedy nie łączymy niczego, tylko próbujemy później. (Kopia .bak jest starsza
+// i mogła przyjść z drugiego komputera; połączona jako „ich stan” cofnęłaby zmiany.)
+async function readStrict(dir) {
+  let txt; try { txt = await fsp.readFile(path.join(dir, 'board.json'), 'utf8'); } catch (e) { return null; }
+  let j; try { j = JSON.parse(txt); } catch (e) { return { bad: true }; }
+  if (!j || typeof j !== 'object' || !Array.isArray(j.items)) return { bad: true };
+  return { board: j, rev: sha(txt) };
+}
+// kopie konfliktów zostawione przez program chmury: „board (… conflicted copy …).json” (Dropbox), „board-KOMPUTER.json” (OneDrive)
+async function cloudCopies(dir) {
+  const out = [];
+  for (const n of await fsp.readdir(dir).catch(() => [])) {
+    if (!/^board.+\.json$/i.test(n) || n.toLowerCase() === 'board.json') continue;
+    try { const j = JSON.parse(await fsp.readFile(path.join(dir, n), 'utf8')); if (j && Array.isArray(j.items)) out.push({ file: n, items: j.items }); } catch (e) {}
+  }
+  return out;
+}
 const listRow = (name, j) => { const imgs = (j.items || []).filter(i => i.type === 'image'); return { name, count: (j.items || []).filter(i => !['drawing', 'shape', 'arrow'].includes(i.type)).length, thumbs: imgs.slice(0, 2).map(i => i.img && i.img.thumb).filter(Boolean), modified: j.modified || 0 }; };
 ipcMain.handle('boards-list', async () => {
   const dir = boardsDir();
@@ -92,8 +122,10 @@ ipcMain.handle('boards-list', async () => {
 });
 ipcMain.handle('board-load', (e, name) => queued(boardPath(name), async () => {
   try {
-    const j = await readBoard(boardPath(name));
+    const s = await readStrict(boardPath(name));
+    const j = s && s.board ? s.board : await readBoard(boardPath(name));   // uszkodzony plik → kopia zapasowa, bez wersji
     j.name = name;   // nazwa folderu jest prawdą (board.json mógł nie zdążyć dostać nowej nazwy po jej zmianie)
+    j.rev = s && s.rev || null;   // okno zdejmuje to pole, nie trafia do pliku
     settings.last = name; saveSettings();
     return j;
   } catch (err) { return null; }
@@ -114,16 +146,58 @@ ipcMain.handle('board-new', async (e, base) => {
   const board = { v: 1, name, items: [], view: { x: 0, y: 0, z: 1 }, modified: Date.now() };
   await writeAtomic(path.join(boardPath(name), 'board.json'), JSON.stringify(board));
   settings.last = name; saveSettings();
-  return board;
+  return { ...board, rev: await fileRev(path.join(boardPath(name), 'board.json')) };
 });
 // zapis nie tworzy folderu blatu: jeśli blat przeniesiono do kosza albo zmieniono mu nazwę, nie wraca jako pusty folder
-ipcMain.handle('board-save', (e, name, board) => queued(boardPath(name), async () => {
-  const dir = boardPath(name);
+// rev: wersja pliku, którą okno ostatnio widziało; inna na dysku = zmiana z drugiego komputera → { conflict, board, rev } bez zapisu
+ipcMain.handle('board-save', (e, name, board, rev) => queued(boardPath(name), async () => {
+  const dir = boardPath(name), f = path.join(dir, 'board.json');
   if (!fs.existsSync(dir)) throw new Error('blat nie istnieje: ' + name);
+  if (rev) {
+    const cur = await fileRev(f);
+    if (cur && cur !== rev) {
+      const s = await readStrict(dir);
+      if (!s || s.bad) throw new Error('plik blatu w trakcie synchronizacji');   // okno spróbuje za 2 s
+      if (s.rev !== rev) return { conflict: true, board: s.board, rev: s.rev };
+    }
+  }
   board.modified = Date.now();
-  await writeAtomic(path.join(dir, 'board.json'), JSON.stringify(board), true);
-  return { modified: board.modified, row: listRow(name, board) };
+  const data = JSON.stringify(board);
+  await writeAtomic(f, data, true);
+  revCache.delete(f);
+  // wersja z zapisanych bajtów, nie z ponownego odczytu: plik podmieniony przez chmurę tuż po zapisie wyjdzie przy sprawdzaniu
+  return { modified: board.modified, row: listRow(name, board), rev: sha(data) };
 }));
+// czy plik blatu zmienił się poza oknem (drugi komputer); null = bez zmian
+// copies: kopie konfliktów chmury (okno dołącza ich elementy i odkłada je przez board-copy-done)
+ipcMain.handle('board-peek', (e, name, rev) => queued(boardPath(name), async () => {
+  const dir = boardPath(name), cur = await fileRev(path.join(dir, 'board.json')), copies = await cloudCopies(dir);
+  let out = null;
+  if (cur && cur !== rev) { const s = await readStrict(dir); if (s && s.board && s.rev !== rev) out = { board: s.board, rev: s.rev }; }   // ucięty plik: następnym razem
+  if (copies.length) out = { ...(out || {}), copies };
+  return out;
+}));
+// kopia konfliktu po dołączeniu: zostaje obok pod nazwą „….polaczona” (nic nie usuwamy), żeby nie wracała
+ipcMain.handle('board-copy-done', (e, name, file) => queued(boardPath(name), async () => {
+  const f = path.join(boardPath(name), path.basename(String(file || '')));
+  if (!/^board.+\.json$/i.test(path.basename(f))) return false;
+  try { await renameRetry(f, f + '.polaczona'); return true; } catch (err) { return false; }
+}));
+// folder blatów (np. w OneDrive, Dropboxie albo na Dysku Google, żeby blaty były na obu komputerach)
+ipcMain.handle('dir-choose', async e => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  const r = await dialog.showOpenDialog(w, { defaultPath: boardsDir(), properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const old = boardsDir(), dir = r.filePaths[0];
+  // nowy, pusty folder dostaje kopie blatów z poprzedniego (stare zostają na miejscu); folder z blatami (np. już
+  // zsynchronizowany z drugiego komputera) zostaje taki, jaki jest
+  let copied = 0;
+  const blats = async d => (await fsp.readdir(d).catch(() => [])).filter(n => /\.blat$/i.test(n));
+  if (path.resolve(old) !== path.resolve(dir) && !(await blats(dir)).length)
+    for (const n of await blats(old)) { await fsp.cp(path.join(old, n), path.join(dir, n), { recursive: true, errorOnExist: true, force: false }); copied++; }
+  settings.dir = dir; saveSettings(true);
+  return { dir, copied };
+});
 // null = blat o tej nazwie już istnieje; wyjątek = inny błąd (np. folder zajęty)
 ipcMain.handle('board-rename', (e, from, to) => queued(boardPath(from), async () => {
   const a = boardPath(from), b = boardPath(to);
@@ -158,11 +232,13 @@ ipcMain.handle('image-copy', async (e, from, to, file) => {
   try { await fsp.copyFile(src, dst, fs.constants.COPYFILE_EXCL); } catch (err) { if (err.code !== 'EEXIST') return false; }   // brak pliku źródłowego → false
   return true;
 });
-// usuwanie nieużywanych obrazów (po usunięciu elementów) — gdy okno przechodzi do innego blatu
-ipcMain.handle('images-prune', async (e, name, keep) => {
-  const dir = path.join(boardPath(name), 'img'), k = new Set(keep);
+// usuwanie nieużywanych obrazów (po usunięciu elementów) — gdy okno przechodzi do innego blatu.
+// cand: pliki, które to okno widziało w blacie; tylko spośród nich usuwamy. Obraz dodany na drugim komputerze,
+// którego board.json jeszcze tu nie dotarł, nie jest kandydatem i zostaje.
+ipcMain.handle('images-prune', async (e, name, keep, cand) => {
+  const dir = path.join(boardPath(name), 'img'), k = new Set(keep), c = cand ? new Set(cand.map(imgName)) : null;
   let n = 0;
-  try { for (const f of await fsp.readdir(dir)) if (!k.has(f)) { await fsp.unlink(path.join(dir, f)).catch(() => {}); n++; } } catch (err) {}
+  try { for (const f of await fsp.readdir(dir)) if (!k.has(f) && (!c || c.has(f))) { await fsp.unlink(path.join(dir, f)).catch(() => {}); n++; } } catch (err) {}
   return n;
 });
 // Kopiowanie do innych programów (Photoshop, Chrome, Word): do schowka systemu trafia obraz w pełnej rozdzielczości
