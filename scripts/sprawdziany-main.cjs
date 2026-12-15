@@ -13,7 +13,7 @@ const net = { fetch: async (url, opt) => {
   return new Response(body, { status: 200 });
 } };
 const fake = { app: { getPath: k => path.join(tmp, k), requestSingleInstanceLock: () => false, quit() {}, on() {}, whenReady: () => new Promise(() => {}), getVersion: () => '0.3.0', isPackaged: true, getLocale: () => 'pl' },
-  BrowserWindow: { getAllWindows: () => [], fromWebContents: () => null }, dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [global.__dirPick] }) }, ipcMain: { handle: (c, f) => handlers[c] = f, on() {}, removeListener() {} }, shell: { openPath: () => { opened++; } }, protocol: { registerSchemesAsPrivileged() {} }, net, nativeTheme: {}, Menu: {}, screen: {}, clipboard: {}, nativeImage: {} };
+  BrowserWindow: { getAllWindows: () => [], fromWebContents: () => null }, dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [global.__dirPick] }) }, ipcMain: { handle: (c, f) => handlers[c] = f, on: (c, f) => { handlers['on:' + c] = f; }, removeListener() {} }, shell: { openPath: () => { opened++; } }, protocol: { registerSchemesAsPrivileged() {} }, net, nativeTheme: {}, Menu: {}, screen: {}, clipboard: {}, nativeImage: { createFromBuffer: () => ({ isEmpty: () => true }), createFromPath: () => ({ resize: () => ({ isEmpty: () => false }) }) } };
 fs.mkdirSync(path.join(tmp, 'downloads'), { recursive: true });
 const orig = Module._load; Module._load = function (r, ...a) { return r === 'electron' ? fake : orig.call(this, r, ...a); };
 require(path.join(__dirname, '..', 'main.js'));
@@ -58,5 +58,14 @@ const fails = []; const ok = (c, m) => { if (!c) fails.push(m); };
     const dc = await E('dir-choose');
     ok(dc && dc.copied >= 1 && fs.existsSync(path.join(global.__dirPick, 'Chmura.blat', 'img', 'jest.jpg')) && fs.existsSync(f), 'nowy pusty folder dostaje kopie blatów, stare zostają');
     const lst = await E('boards-list'); ok(lst.dir === global.__dirPick && lst.boards.some(b => b.name === 'Chmura'), 'lista blatów pokazuje nowy folder'); }
-  console.log(fails.length ? 'NIE PRZESZŁO:\n  ' + fails.join('\n  ') : 'W porządku: aktualizacje i synchronizacja (proces główny).'); process.exit(fails.length ? 1 : 0);
+  // obrazy na zewnątrz: zapis do folderu pod czytelnymi nazwami (bez nadpisywania) i kopie do przeciągnięcia
+  { const E = (c, ...x) => handlers[c]({}, ...x), img = path.join(global.__dirPick, 'Chmura.blat', 'img');
+    fs.writeFileSync(path.join(img, 'id1.png'), 'P1'); fs.writeFileSync(path.join(img, 'id2.png'), 'P2');
+    global.__dirPick = path.join(tmp, 'Pobrane'); fs.mkdirSync(global.__dirPick, { recursive: true }); fs.writeFileSync(path.join(global.__dirPick, 'Szkic.png'), 'stary');
+    const r = await E('images-save', 'Chmura', [{ file: 'id1.png', name: 'Szkic.png' }, { file: 'id2.png', name: 'Szkic.png' }, { file: '../board.json', name: 'a:b?.png' }, { file: 'brak.png', name: 'x.png' }], 'Zapisz obrazy…');
+    const got = fs.readdirSync(global.__dirPick).sort().join(',');
+    ok(r && r.n === 2 && r.failed === 2 && got === 'Szkic 2.png,Szkic 3.png,Szkic.png' && fs.readFileSync(path.join(global.__dirPick, 'Szkic.png'), 'utf8') === 'stary', 'zapis obrazów nie nadpisuje plików, nie wychodzi poza blat (' + got + ')');
+    fs.mkdirSync(path.join(tmp, 'temp'), { recursive: true }); let sd = null; handlers['on:drag-out']({ sender: { startDrag: x => { sd = x; } } }, 'Chmura', [{ file: 'id1.png', name: 'Dom.png' }], null);
+    ok(sd && sd.files.length === 1 && path.basename(sd.file) === 'Dom.png' && fs.readFileSync(sd.file, 'utf8') === 'P1' && !sd.file.startsWith(img), 'wyciągany obraz to kopia pod czytelną nazwą, nie plik z blatu'); }
+  console.log(fails.length ? 'NIE PRZESZŁO:\n  ' + fails.join('\n  ') : 'W porządku: aktualizacje, synchronizacja i obrazy na zewnątrz (proces główny).'); process.exit(fails.length ? 1 : 0);
 })();

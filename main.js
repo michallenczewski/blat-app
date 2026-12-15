@@ -198,6 +198,58 @@ ipcMain.handle('dir-choose', async e => {
   settings.dir = dir; saveSettings(true);
   return { dir, copied };
 });
+// Obrazy na zewnątrz: zapis do wskazanego folderu i przeciągnięcie poza okno. W blacie pliki leżą pod identyfikatorami,
+// na zewnątrz idą pod nazwą, pod którą obraz trafił do Blatu (okno podaje ją razem z rozszerzeniem).
+// nazwy zastrzeżone na Windows (CON, NUL, COM1…) dostają podkreślnik, jak nazwy blatów
+const outSafe = n => { const s = String(n || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 120) || 'obraz.jpg', ext = path.extname(s);
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s.slice(0, s.length - ext.length)) ? s.slice(0, s.length - ext.length) + '_' + ext : s; };
+function freeName(dir, n, taken) {
+  const ext = path.extname(n), base = n.slice(0, n.length - ext.length);
+  let f = n, k = 2;
+  while (taken.has(f.toLowerCase()) || fs.existsSync(path.join(dir, f))) f = base + ' ' + k++ + ext;
+  taken.add(f.toLowerCase()); return f;
+}
+const imgSrc = (board, file) => path.join(boardPath(board), 'img', imgName(file));
+ipcMain.handle('images-save', async (e, board, list, title) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  const def = settings.saveDir && fs.existsSync(settings.saveDir) ? settings.saveDir : app.getPath('downloads');
+  const r = await dialog.showOpenDialog(w, { title: String(title || ''), buttonLabel: String(title || '').replace(/…$/, '') || undefined, defaultPath: def, properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const dir = r.filePaths[0], taken = new Set();
+  settings.saveDir = dir; saveSettings();
+  let n = 0, failed = 0;
+  for (const it of Array.isArray(list) ? list : []) {
+    try { await fsp.copyFile(imgSrc(board, it.file), path.join(dir, freeName(dir, outSafe(it.name), taken)), fs.constants.COPYFILE_EXCL); n++; } catch (err) { failed++; }
+  }
+  return { n, failed, dir };
+});
+// Przeciąganie: kopie w folderze tymczasowym, żeby upuszczenie w Finderze (który na tym samym dysku przenosi)
+// nie zabrało pliku z blatu. Kopie zostają na dzień (poczta czy inny program może czytać plik później);
+// starsze sprzątamy przy starcie i przy następnych przeciąganiach. Na APFS kopia to natychmiastowy klon.
+const OUT_PRE = 'Blat-wyciagniete-';
+function outClean() {
+  try { const t = app.getPath('temp');
+    for (const n of fs.readdirSync(t)) if (n.startsWith(OUT_PRE)) { const d = path.join(t, n); try { if (Date.now() - fs.statSync(d).mtimeMs > 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch (err) {} }
+  } catch (err) {}
+}
+let outIcon = null, outCleanT = 0;
+ipcMain.on('drag-out', (e, board, list) => {
+  const files = [];
+  if (Date.now() - outCleanT > 3600000) { outCleanT = Date.now(); outClean(); }
+  try {
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), OUT_PRE)), taken = new Set();
+    for (const it of (Array.isArray(list) ? list : []).slice(0, 100)) {
+      const f = path.join(dir, freeName(dir, outSafe(it.name), taken));
+      try { fs.copyFileSync(imgSrc(board, it.file), f, fs.constants.COPYFILE_FICLONE); files.push(f); } catch (err) {}
+    }
+  } catch (err) {}
+  if (!files.length) return;
+  // pod kursorem miniatura pierwszego obrazu; ikona programu, gdy formatu nie da się odczytać (np. WebP na Windows)
+  let img = null;
+  try { const m = nativeImage.createFromPath(files[0]); if (!m.isEmpty()) { const s = m.getSize(), k = 96 / Math.max(s.width, s.height, 1); img = m.resize({ width: Math.max(1, Math.round(s.width * k)), height: Math.max(1, Math.round(s.height * k)) }); } } catch (err) { img = null; }
+  if (!img || img.isEmpty()) { if (!outIcon) outIcon = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'favicon.png')).resize({ width: 48, height: 48 }); img = outIcon; }
+  e.sender.startDrag({ file: files[0], files, icon: img });
+});
 // null = blat o tej nazwie już istnieje; wyjątek = inny błąd (np. folder zajęty)
 ipcMain.handle('board-rename', (e, from, to) => queued(boardPath(from), async () => {
   const a = boardPath(from), b = boardPath(to);
@@ -466,7 +518,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
   app.whenReady().then(() => {
-    loadSettings(); setMenu();
+    loadSettings(); setMenu(); setTimeout(outClean, 5000);
     protocol.handle('blat', async req => {
       const u = new URL(req.url);
       if (u.host !== 'b') return new Response('', { status: 404 });

@@ -65,4 +65,6 @@ window.BLAT_EN = {
   'równe odstępy w poziomie / w pionie': 'equal horizontal / vertical spacing',
   'Minimalizuj': 'Minimize', 'Maksymalizuj': 'Maximize', 'Przywróć': 'Restore', 'Zamknij': 'Close',
   'Przyciski okna w stylu Blatu': 'Window buttons in Blat style', 'Blat uruchomi się ponownie z nowymi przyciskami okna…': 'Blat will restart with the new window buttons…',
+  'obraz': 'image', 'Zapisz obraz…': 'Save Image…', 'Zapisz obrazy…': 'Save Images…', 'Nie udało się zapisać części obrazów': 'Some images could not be saved', 'Nie udało się zapisać obrazów': 'Images could not be saved',
+  'Obraz zapisany': 'Image saved', 'Obrazy zapisane': 'Images saved', 'obraz poza okno': 'image out of window', 'wyciągnij jako plik': 'drag out as a file',
 };

@@ -38,6 +38,9 @@ if (!window.api) (() => {
     _clip: null, _clipOurs: null, _clipFileFail: false, async clipWrite(img) { if (img.file && this._clipFileFail) return false; this._clip = { ...img }; return true; },
     async clipOurs() { return this._clipOurs == null ? !!this._clip : this._clipOurs; },
     async imageCopy(a, b, f) { const u = files.get(a + '/' + f) || files.get(b + '/' + f); if (u) files.set(b + '/' + f, u); return !!u; },
+    // zapis i przeciąganie obrazów na zewnątrz: w przeglądarce testowej tylko zapamiętujemy, co by wyszło
+    _saved: null, _saveCancel: false, async imagesSave(n, list) { if (this._saveCancel) return null; this._saved = { board: n, list: clone(list) }; return { n: list.length, failed: 0, dir: 'Pobrane' }; },
+    _out: null, dragOut(n, list) { this._out = { board: n, list: clone(list) }; },
     imageUrl: (n, f) => files.get(n + '/' + f) || '',
     setOnTop() {}, setSide() {}, uiState: async () => ({ side: true, onTop: false }),
   };

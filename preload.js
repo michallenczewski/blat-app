@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('api', {
   imageCopy: (from, to, file) => ipcRenderer.invoke('image-copy', from, to, file),
   clipWrite: img => ipcRenderer.invoke('clip-write', img),
   clipOurs: () => ipcRenderer.invoke('clip-ours'),
+  imagesSave: (n, list, title) => ipcRenderer.invoke('images-save', n, list, title),
+  dragOut: (n, list) => ipcRenderer.send('drag-out', n, list),
   boardAppend: (n, items) => ipcRenderer.invoke('board-append', n, items),
   imagesPrune: (n, keep, cand) => ipcRenderer.invoke('images-prune', n, keep, cand),
   imageUrl: (n, file) => 'blat://b/' + encodeURIComponent(n) + '/' + encodeURIComponent(file),

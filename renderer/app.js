@@ -712,6 +712,55 @@ function renameStart() {
 }
 
 /* ---------- dodawanie obrazów ---------- */
+/* ---------- obrazy na zewnątrz: zapis do folderu i przeciągnięcie poza okno ---------- */
+// nazwa pliku: ta, pod którą obraz trafił do Blatu (bez adresu i rozszerzenia), rozszerzenie pełnej wersji
+function outName(o) {
+  const ext = ((o.img.full.match(/\.[a-z0-9]+$/i) || ['.jpg'])[0]).toLowerCase();
+  let n = String(o.img.src || '').split(/[?#]/)[0].split(/[\\/]/).pop();
+  try { n = decodeURIComponent(n); } catch (e) {}
+  n = n.replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80);
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n += '_';   // nazwy zastrzeżone na Windows
+  return (n || _t('obraz')) + ext;
+}
+// obrazy z zaznaczenia (także z zaznaczonych ramek), w kolejności czytania; powtórzone nazwy dostają „ 2”, „ 3”
+// (tak samo jak w procesie głównym, więc okno zna nazwy wyciąganych plików)
+function outImages(ids) {
+  const taken = new Set();
+  return [...ids].map(byId).filter(o => o && o.type === 'image' && o.img && o.img.full).sort((a, b) => a.y - b.y || a.x - b.x).map(o => {
+    const n = outName(o), ext = (n.match(/\.[^.]*$/) || [''])[0], base = n.slice(0, n.length - ext.length);
+    let f = n, k = 2; while (taken.has(f.toLowerCase())) f = base + ' ' + k++ + ext;
+    taken.add(f.toLowerCase()); return { file: o.img.full, name: f };
+  });
+}
+async function saveImages() {
+  const list = outImages(movingSet()); if (!list.length || !api.imagesSave) return;
+  const r = await api.imagesSave(board.name, list, _t(list.length > 1 ? 'Zapisz obrazy…' : 'Zapisz obraz…'));
+  if (!r) return;
+  tip(r.failed && !r.n ? _t('Nie udało się zapisać obrazów') : r.failed ? _t('Nie udało się zapisać części obrazów') : r.n === 1 ? _t('Obraz zapisany') : _t('Obrazy zapisane') + ': ' + r.n);
+}
+// Przesuwany obraz wyciągnięty poza okno staje się plikiem (Finder / Eksplorator, pulpit, poczta, Photoshop).
+// Elementy wracają na swoje miejsce, jakby przesuwania nie było. Kursor musi naprawdę wyjść z okna — samo dosunięcie
+// do krawędzi ekranu (okno na cały ekran) nic nie wyciąga; na pełnym ekranie wyciągania nie ma.
+const outOfWindow = e => !document.documentElement.classList.contains('fs') && (e.clientX < 0 || e.clientY < 0 || e.clientX >= innerWidth || e.clientY >= innerHeight);
+// outDrop: nazwy właśnie wyciągniętych plików — upuszczone z powrotem w oknie Blatu nic nie dodają.
+// Ważne tylko do końca tego przeciągania: znika przy pierwszym ruchu myszy nad oknem po nim (w trakcie przeciągania
+// systemu okno dostaje tylko dragover), przy kliknięciu, Esc i po 20 s.
+let outDrop = null;
+const outDropOff = () => { if (outDrop && Date.now() - outDrop.t > 300) outDrop = null; };
+addEventListener('pointermove', outDropOff, true); addEventListener('pointerdown', outDropOff, true);
+addEventListener('keydown', e => { if (e.key === 'Escape') outDrop = null; }, true);
+const outDropOn = () => outDrop && Date.now() - outDrop.t < 20000;
+function dragOutNow(e, list) {
+  const d = drag; drag = null;
+  for (const [o, x, y, x1, y1, x2, y2] of d.start) if (o.type === 'arrow') Object.assign(o, { x1, y1, x2, y2 }); else { o.x = x; o.y = y; }
+  undoStack.pop(); redoStack.length = 0; redoStack.push(...d.redo0);
+  clearGuides(); snapCache = null; drawAll();
+  changed();   // autozapis w trakcie przesuwania mógł zapisać przesunięte położenia — zapisujemy przywrócone
+  try { main.releasePointerCapture(e.pointerId); } catch (er) {}
+  outDrop = { names: new Set(list.map(x => x.name.toLowerCase())), t: Date.now() };
+  api.dragOut(board.name, list);
+}
+
 const MAXFULL = 4096, THUMB = 768;
 async function toBlob(bmp, max, type, q) {
   const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -1274,10 +1323,11 @@ main.addEventListener('pointermove', e => {
     drag.live.querySelector('path').setAttribute('d', penPath(drag.pts));
   }
   else if (drag.kind === 'move') {
+    if (drag.moved && api.dragOut && outOfWindow(e)) { const list = outImages(drag.moving); if (list.length) { dragOutNow(e, list); return; } }
     let dx = w.x - drag.ox, dy = w.y - drag.oy;
     if (!drag.moved && Math.hypot(dx, dy) * board.view.z < 3) return;
     if (!drag.moved && drag.start.every(([o]) => o.type === 'arrow' && o.a && o.b)) return;   // strzałka przyczepiona z obu stron stoi przy swoich elementach
-    if (!drag.moved) { drag.moved = true; snapshot(); }
+    if (!drag.moved) { drag.moved = true; drag.redo0 = redoStack.slice(); snapshot(); }
     const b = snapMove({ ...drag.box0, x: drag.box0.x + dx, y: drag.box0.y + dy }, drag.moving, e.altKey);   // ⌥ / Alt: bez przyciągania
     dx = b.x - drag.box0.x; dy = b.y - drag.box0.y;
     for (const [o, x, y, x1, y1, x2, y2] of drag.start) { if (o.type === 'arrow') { o.x1 = x1 + dx; o.y1 = y1 + dy; o.x2 = x2 + dx; o.y2 = y2 + dy; } else { o.x = Math.round(x + dx); o.y = Math.round(y + dy); } drawItem(o); }
@@ -1437,6 +1487,7 @@ main.addEventListener('contextmenu', e => {
     [_t('Kopiuj'), () => { const t = copySel(); clipMark(true); navigator.clipboard.writeText(t).catch(() => {}); }, MOD + 'C'],
     [_t('Wytnij'), () => { const t = cutSel(); clipMark(true); navigator.clipboard.writeText(t).catch(() => {}); }, MOD + 'X'],
     [_t('Powiel'), duplicateSel, MOD + 'D'],
+    ...(outImages(movingSet()).length ? [[_t(outImages(movingSet()).length > 1 ? 'Zapisz obrazy…' : 'Zapisz obraz…'), saveImages]] : []),
     '-',
     [_t('Ułóż i wyrównaj…'), () => showArrangeMenu(e.clientX, e.clientY)],
     [_t('Ramka wokół zaznaczonych'), () => frameAround(selItems()), MOD + 'G'],
@@ -1470,7 +1521,7 @@ function removeSel() {
 
 /* ---------- przeciąganie i schowek ---------- */
 let dragDepth = 0;
-main.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; main.classList.add('drag'); dropHint(e); });
+main.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; if (outDropOn()) return; main.classList.add('drag'); dropHint(e); });   // własny wyciągany obraz: bez „Upuść tutaj”
 main.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; main.classList.remove('drag'); emptyTexts(); } });
 main.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
 function dropHint(e) {
@@ -1481,6 +1532,8 @@ main.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; main.classList.remove('drag'); emptyTexts();
   const p = toWorld(e.clientX, e.clientY);
   const files = [...e.dataTransfer.files];
+  // obraz wyciągnięty z Blatu i upuszczony z powrotem w jego oknie: nic nie dodajemy (zostaje na swoim miejscu)
+  if (files.length && outDropOn() && files.every(f => outDrop.names.has(f.name.toLowerCase()))) { outDrop = null; return; }
   if (files.length) { addImages(await filesToBlobs(files), p); return; }
   // obraz przeciągnięty z przeglądarki internetowej bez pliku: pobieramy go z adresu
   const url = (e.dataTransfer.getData('text/uri-list') || '').split('\n').find(u => /^https?:/.test(u)) || ((e.dataTransfer.getData('text/html') || '').match(/<img[^>]+src="([^"]+)"/) || [])[1];
@@ -1773,7 +1826,7 @@ function renderKeys() {
     [MOD + 'A', _t('zaznacz wszystko')], [wheelMode === 'zoom' ? _t('kółko') : MOD + _t('kółko'), _t('przybliżanie')],
     [_t('strzałki'), _t('przesuń zaznaczone') + ' (' + SHIFT + ' ×10)'], [isMac ? '⌫' : 'Delete', _t('usuń zaznaczone')],
     [_t('wciśnięte kółko') + ' / ' + (isMac ? '⌥' : 'Alt') + ' + ' + _t('przeciąganie'), _t('przesuwanie płótna')], [FSK, _t('pełny ekran')],
-    [(isMac ? '⌥' : 'Alt') + ' + ' + _t('przeciąganie elementu'), _t('bez przyciągania')], [ALT + 'A  ' + ALT + 'D  ' + ALT + 'W  ' + ALT + 'S', _t('wyrównaj do lewej, prawej, góry, dołu')],
+    [(isMac ? '⌥' : 'Alt') + ' + ' + _t('przeciąganie elementu'), _t('bez przyciągania')], [_t('obraz poza okno'), _t('wyciągnij jako plik')], [ALT + 'A  ' + ALT + 'D  ' + ALT + 'W  ' + ALT + 'S', _t('wyrównaj do lewej, prawej, góry, dołu')],
     [ALT + 'V  ' + ALT + 'H', _t('wyrównaj do osi pionowej / poziomej')], [ALTSH + 'H  ' + ALTSH + 'V', _t('równe odstępy w poziomie / w pionie')],
   ];
   $('#keys').innerHTML = '<div class="kc"><div class="kh"><b>' + _t('Skróty klawiszowe') + '</b><span>' + _t('? otwiera tę ściągę · Esc zamyka') + '</span></div>'
@@ -1967,6 +2020,7 @@ window.blatTest = {
   note: (x, y, text) => addNote({ x, y }, text).id,
   stroke: (pts, sw) => makeDrawing(pts, sw || penPx(penSt.c, penSt.w) / board.view.z, PENS[penSt.c][0], !!PENS[penSt.c][2]),
   pen: o => { if (o) setPen(o); return { ...penSt }; },
+  saveImages: () => saveImages(), outImages: () => outImages(movingSet()),
   copy: () => copySel(), cut: () => cutSel(), paste: () => pasteClip(centerWorld()), duplicate: () => duplicateSel(),
   eraseAt: (x, y) => eraseAt(x, y),
   shapeOpts: o => { if (o) { Object.assign(shapeSt, o); renderPenOpts(); } return { ...shapeSt }; },
@@ -2451,6 +2505,37 @@ window.blatTest = {
       // obraz zaznaczony razem ze swoją kreską ma uchwyt zmiany rozmiaru
       { put(); const st = byId(this.stroke([[a.x + 20, a.y + 20], [a.x + 60, a.y + 30]])); sel = new Set([a.id, st.id]); drawAll(); ok(!!els.get(a.id).querySelector('.hd'), 'obraz zaznaczony z kreską ma uchwyt zmiany rozmiaru'); sel = new Set([st.id]); removeSel(); }
       sel = new Set(ids); removeSel(); await this.open(name); await api.boardTrash(tb); await refreshBoards(); fit(); }
+    // obrazy na zewnątrz: „Zapisz obrazy…” w menu i obraz wyciągnięty poza okno jako plik (prośba Michała 15.12.2026)
+    if (api.imagesSave && api.dragOut) {
+      const z0 = Math.max(0, ...board.items.map(i => i.z || 0)), X = 70000, Y = 70000;
+      const fr = { id: 'zo-f', type: 'frame', x: X, y: Y, w: 700, h: 300, name: 'Wyjście', z: 0 };
+      const i1 = { id: 'zo-1', type: 'image', x: X + 380, y: Y + 50, w: 200, h: 150, img: { full: 'zo1.png', w: 200, h: 150, src: 'https://example.com/a/Szkic%20dom.PNG?x=1' }, z: z0 + 1 };
+      const i2 = { id: 'zo-2', type: 'image', x: X + 50, y: Y + 50, w: 200, h: 150, img: { full: 'zo2.webp', w: 200, h: 150, src: '' }, z: z0 + 2 };
+      const nt = { id: 'zo-n', type: 'note', x: X + 900, y: Y, w: 200, h: 100, text: 'tekst', z: z0 + 3 };
+      board.items.push(fr, i1, i2, nt); reparent(new Set([i1.id, i2.id])); drawAll();
+      ok(outName(i1) === 'Szkic dom.png' && outName(i2) === _t('obraz') + '.webp', 'zapisany obraz ma nazwę, pod którą trafił do Blatu, albo „obraz”');
+      const menuAt = o => { sel = new Set([o.id]); drawAll(); const r = els.get(o.id).getBoundingClientRect(); main.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 })); const t = $('#menu').innerText; hideMenu(); return t; };
+      ok(menuAt(i1).includes(_t('Zapisz obraz…')), 'menu obrazu ma „Zapisz obraz…”');
+      { const i3 = { ...i1, id: 'zo-3', y: i1.y + 200 }; board.items.push(i3); sel = new Set([i1.id, i3.id]); ok(this.outImages().map(x => x.name).join() === 'Szkic dom.png,Szkic dom 2.png', 'obrazy o tej samej nazwie wychodzą jako „nazwa 2”'); board.items = board.items.filter(i => i !== i3); drawAll(); }
+      ok(!menuAt(nt).includes(_t('Zapisz obraz…')) && !menuAt(nt).includes(_t('Zapisz obrazy…')), 'menu samej notatki nie ma zapisu obrazów');
+      sel = new Set([fr.id]); api._saved = null; await this.saveImages();
+      ok(api._saved && api._saved.list.map(x => x.file).join() === 'zo2.webp,zo1.png', 'zaznaczona ramka zapisuje wszystkie swoje obrazy, od lewej');
+      api._saveCancel = true; api._saved = null; await saveImages(); api._saveCancel = false; ok(!api._saved, 'anulowany wybór folderu niczego nie zapisuje');
+      // wyciągnięcie poza okno: obraz staje się plikiem, a na blacie zostaje tam, gdzie był
+      sel.clear(); drawAll(); fit([i1]); await new Promise(r => setTimeout(r, 30));
+      const r = els.get(i1.id).getBoundingClientRect(), u0 = undoStack.length, x0 = i1.x, y0 = i1.y, P = (t, x, y, tg) => tg.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, buttons: t === 'pointerup' ? 0 : 1, clientX: x, clientY: y, pointerId: 1 }));
+      api._out = null; P('pointerdown', r.left + 20, r.top + 20, els.get(i1.id)); P('pointermove', r.left + 60, r.top + 40, main); P('pointermove', innerWidth + 30, r.top + 40, main); P('pointerup', innerWidth + 30, r.top + 40, main);
+      ok(api._out && api._out.list.length === 1 && api._out.list[0].name === 'Szkic dom.png', 'obraz przeciągnięty poza okno wychodzi jako plik');
+      ok(i1.x === x0 && i1.y === y0 && undoStack.length === u0 && !drag, 'wyciągnięty obraz zostaje na swoim miejscu, bez kroku cofania');
+      api._out = null; P('pointerdown', r.left + 20, r.top + 20, els.get(i1.id)); P('pointermove', r.left + 60, r.top + 40, main); P('pointerup', r.left + 60, r.top + 40, main);
+      ok(!api._out && i1.x !== x0, 'zwykłe przesunięcie w oknie nie wyciąga pliku'); this.undo();
+      // upuszczony z powrotem w oknie Blatu nie dodaje kopii
+      const n0 = board.items.length, dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(8)], 'Szkic dom.png', { type: 'image/png' }));
+      outDrop = { names: new Set(['szkic dom.png']), t: Date.now() };
+      main.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5, dataTransfer: dt })); await new Promise(r => setTimeout(r, 300));
+      ok(board.items.length === n0, 'obraz wyciągnięty i upuszczony z powrotem w Blacie nie dubluje się');
+      const gone = new Set([fr.id, i1.id, i2.id, nt.id]); board.items = board.items.filter(i => !gone.has(i.id)); sel.clear(); drawAll(); changed();
+    } else ok(false, 'obrazy na zewnątrz: są api.imagesSave i api.dragOut');
     // kopiowanie obrazu do innych programów (Photoshop, Chrome, Word): sam obraz trafia do schowka systemu,
     // gdy okno Blatu traci fokus; Blat poznaje własną kopię po odcisku obrazu (prośba Michała 27.11, recenzja)
     { const [i1, i2] = (await this.addTest(2, 1600, 1000)).map(byId), wait = ms => new Promise(r => setTimeout(r, ms));
